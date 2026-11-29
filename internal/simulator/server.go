@@ -120,6 +120,12 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 func (s *Server) handle(c net.Conn) {
 	c.SetDeadline(time.Now().Add(30 * time.Second))
 	cr, e := s7.ReadTPKT(c, 1028)
+	// Telegraf places the TPDU size before the TSAP parameters.
+	if len(cr) == 18 && cr[7] == 0xc0 && cr[8] == 1 {
+		tpdu := [3]byte{cr[7], cr[8], cr[9]}
+		copy(cr[7:], cr[10:])
+		copy(cr[15:], tpdu[:])
+	}
 	if e != nil || len(cr) != 18 || cr[0] != 17 || cr[1] != 0xe0 || cr[6] != 0 || cr[7] != 0xc1 || cr[8] != 2 || cr[11] != 0xc2 || cr[12] != 2 || cr[15] != 0xc0 || cr[16] != 1 || cr[17] != 10 {
 		return
 	}
@@ -276,12 +282,13 @@ func serverItems(p []byte) ([]device.Address, error) {
 		return nil, fmt.Errorf("invalid item parameters")
 	}
 	items := make([]device.Address, int(p[1]))
+	widths := [...]int{0, 1, 1, 1, 2, 2, 4, 4, 4} // BIT, BYTE, CHAR, WORD, INT, DWORD, DINT, REAL
 	for i := range items {
 		b := p[2+i*12 : 2+(i+1)*12]
-		if b[0] != 0x12 || b[1] != 10 || b[2] != 0x10 || (b[3] != 1 && b[3] != 2) {
+		if b[0] != 0x12 || b[1] != 10 || b[2] != 0x10 || (b[3] < 1 || int(b[3]) >= len(widths)) {
 			return nil, fmt.Errorf("unsupported S7ANY syntax")
 		}
-		a := device.Address{Type: "RAW", Count: int(binary.BigEndian.Uint16(b[4:6])), DBNumber: binary.BigEndian.Uint16(b[6:8])}
+		a := device.Address{Type: "RAW", Count: int(binary.BigEndian.Uint16(b[4:6])) * widths[b[3]], DBNumber: binary.BigEndian.Uint16(b[6:8])}
 		bit := uint32(b[9])<<16 | uint32(b[10])<<8 | uint32(b[11])
 		a.ByteOffset = bit / 8
 		a.BitOffset = uint8(bit % 8)
