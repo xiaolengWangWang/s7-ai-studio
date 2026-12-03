@@ -34,6 +34,15 @@ type WriteRequest struct {
 func DefaultConfig() Config {
 	return Config{Family: "s7-300", Rack: -1, Slot: -1, Timeout: 2 * time.Second}
 }
+
+// CheckConnectionConfig resolves the settings without contacting the target.
+func (cfg Config) CheckConnectionConfig() (ConnectionInfo, error) {
+	p, opts, err := cfg.validate()
+	if err != nil {
+		return ConnectionInfo{}, err
+	}
+	return connectionInfo(cfg, p, opts), nil
+}
 func (cfg Config) validate() (profile.Profile, s7.Options, error) {
 	p, e := profile.Lookup(cfg.Family)
 	o := s7.DefaultOptions()

@@ -70,6 +70,56 @@ func until(t *testing.T, f func() bool) {
 	t.Fatal("condition did not complete")
 }
 
+func TestHistoryReadsArchivedSimulatorPackets(t *testing.T) {
+	c := newController(t, Options{})
+	_, target := peer(t, simulator.Fault{})
+	connect(t, c, target)
+	if err := c.Read(context.Background(), []Point{point}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := c.HistoryFiles()
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files = %v, %v", files, err)
+	}
+	sessions, err := c.HistorySessions(files[0], 100)
+	if err != nil || len(sessions) != 1 || sessions[0].Target != target {
+		t.Fatalf("sessions = %+v, %v", sessions, err)
+	}
+	packets, err := c.HistoryPackets(files[0], sessions[0].ID, 500)
+	if err != nil || len(packets) < 6 {
+		t.Fatalf("packets = %d, %v", len(packets), err)
+	}
+	last := packets[len(packets)-1]
+	if last.Operation != "READ" || last.Dir != device.DirRX || len(last.Raw) == 0 {
+		t.Fatalf("last packet = %+v", last)
+	}
+	events, err := c.HistoryEvents(files[0], sessions[0].ID, 1)
+	if err != nil || len(events) != 1 || events[0].Detail == "" {
+		t.Fatalf("latest archived event = %+v, %v", events, err)
+	}
+}
+
+func TestCheckConnectionConfigResolvesTSAP(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Target = "127.0.0.1:102"
+	info, err := cfg.CheckConnectionConfig()
+	if err != nil || !info.RackSlotKnown || info.Rack != 0 || info.Slot != 2 || info.RemoteTSAP != 0x0102 {
+		t.Fatalf("default connection = %+v, %v", info, err)
+	}
+	cfg.Family = "s7-200"
+	if _, err := cfg.CheckConnectionConfig(); err == nil {
+		t.Fatal("accepted S7-200 without remote TSAP")
+	}
+	cfg.RemoteTSAP = "0x1002"
+	info, err = cfg.CheckConnectionConfig()
+	if err != nil || info.RemoteTSAP != 0x1002 || info.LocalTSAP != 0x0100 || info.RackSlotKnown {
+		t.Fatalf("configured connection = %+v, %v", info, err)
+	}
+}
+
 func TestConfigRejectsBeforeDial(t *testing.T) {
 	var calls atomic.Int32
 	c := newController(t, Options{Dial: func(context.Context, string, s7.Options) (device.Driver, error) {

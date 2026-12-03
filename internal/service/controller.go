@@ -244,6 +244,7 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 	c.logLocked(LogInfo, LogConnection, fmt.Sprintf("正在连接 %s · %s · %s", cfg.Target, p.Family, connection.endpoint()), "", device.Event{})
 	c.mu.Unlock()
 	c.finishSession(old)
+	var connectionStage string // guarded by c.mu
 	o.Observer = device.ObserverFunc(func(event device.Event) {
 		event.Family = p.Family
 		if c.rec != nil && s.id != 0 {
@@ -255,6 +256,9 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 			return
 		}
 		packet := event.Clone()
+		if event.Dir == device.DirTX && handshakeStage(event.Operation) != "" {
+			connectionStage = event.Operation
+		}
 		c.snap.Packets = appendRecentPacket(c.snap.Packets, packet, 256)
 		switch event.Operation {
 		case "CONNECT", "SETUP", "CONNECTION_STATUS":
@@ -305,8 +309,15 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 	}
 	if e != nil {
 		c.snap.State = "error"
-		c.snap.LastError = e.Error()
-		c.logLocked(LogError, LogConnection, "连接失败: "+e.Error(), recorder.EventConnectFail, device.Event{})
+		hint := "未记录到 S7 握手。请核对 IP、端口和网络连通性。"
+		switch connectionStage {
+		case "CONNECT":
+			hint = "COTP 握手未完成。请核对 Local / Remote TSAP，以及模块或网关是否提供经典 S7 TCP。"
+		case "SETUP":
+			hint = "S7 PDU 协商未完成。请检查设备的 S7 通信服务和可用连接资源。"
+		}
+		c.snap.LastError = hint + "\n原始错误：" + e.Error()
+		c.logLocked(LogError, LogConnection, c.snap.LastError, recorder.EventConnectFail, device.Event{})
 		s.cancel()
 		c.mu.Unlock()
 		c.end(s)

@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"s7-ai-studio/internal/profile"
 	"s7-ai-studio/internal/service"
 	"strconv"
 	"strings"
@@ -34,10 +35,27 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.family = widget.NewSelect([]string{"s7-300", "s7-1200", "s7-1200-g2", "s7-1500", "s7-200", "s7-200-cn", "s7-200-smart", "s7-200-smart-g2", "s7-400", "et-200sp", "et-200pro", "et-200s", "et-200x", "software-controller", "open-controller", "drive-controller", "winac", "siplus", "logo", "generic-s7-tcp"}, nil)
 	d.family.SetSelected("s7-300")
 	d.target = entry("", "PLC 地址 host:port，例如 192.168.0.10:102")
+	var advanced *widget.Accordion
+	readConfig := func() (service.Config, bool) {
+		p, _ := profile.Lookup(d.family.Selected)
+		if p.NeedsTSAP && strings.TrimSpace(d.remoteTSAP.Text) == "" {
+			advanced.Open(0)
+			d.win.Canvas().Focus(d.remoteTSAP)
+			return service.Config{}, false
+		}
+		cfg, err := d.config()
+		if err != nil {
+			dialog.ShowError(err, d.win)
+		}
+		return cfg, err == nil
+	}
 	d.connectBtn = widget.NewButtonWithIcon("连接", theme.LoginIcon(), func() {
-		cfg, e := d.config()
-		if e != nil {
-			dialog.ShowError(e, d.win)
+		cfg, ok := readConfig()
+		if !ok {
+			return
+		}
+		if _, err := cfg.CheckConnectionConfig(); err != nil {
+			dialog.ShowError(err, d.win)
 			return
 		}
 		values := d.inputValues()
@@ -64,6 +82,33 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.vdb = entry("0", "0 = 未映射")
 	d.voffset = entry("0", "字节偏移")
 	form := widget.NewForm(widget.NewFormItem("Rack / Slot", container.NewGridWithColumns(2, d.rack, d.slot)), widget.NewFormItem("Local / Remote TSAP", container.NewGridWithColumns(2, d.localTSAP, d.remoteTSAP)), widget.NewFormItem("超时（ms）", d.timeout), widget.NewFormItem("V 映射 DB / 偏移", container.NewGridWithColumns(2, d.vdb, d.voffset)))
+	tsapHint := widget.NewLabel("右侧 Remote TSAP 必填。使用 PLC、模块或网关配置的实际值，例如 10.02 填 0x1002。")
+	tsapHint.Wrapping = fyne.TextWrapWord
+	tsapHint.Hide()
+	advanced = widget.NewAccordion(widget.NewAccordionItem("高级连接配置", container.NewVBox(tsapHint, form)))
+	d.family.OnChanged = func(family string) {
+		p, _ := profile.Lookup(family)
+		visible(tsapHint, p.NeedsTSAP)
+		if p.NeedsTSAP {
+			advanced.Open(0)
+		}
+	}
+	check := widget.NewButton("检查配置", func() {
+		cfg, ok := readConfig()
+		if !ok {
+			return
+		}
+		info, err := cfg.CheckConnectionConfig()
+		if err != nil {
+			dialog.ShowError(err, d.win)
+			return
+		}
+		text := fmt.Sprintf("目标 %s · %s\nLocal TSAP 0x%04X → Remote TSAP 0x%04X", cfg.Target, cfg.Family, info.LocalTSAP, info.RemoteTSAP)
+		if info.RackSlotKnown {
+			text += fmt.Sprintf("\n路由机架 %d / 槽 %d", info.Rack, info.Slot)
+		}
+		dialog.ShowInformation("配置有效，未发起连接", text, d.win)
+	})
 	d.diagnosticsBtn = widget.NewButtonWithIcon("查询设备连接数", theme.ViewRefreshIcon(), func() {
 		d.run(func(ctx context.Context) error {
 			err := d.controller.RefreshConnectionStats(ctx)
@@ -76,9 +121,9 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.connectionDetails = widget.NewLabel("")
 	d.connectionDetails.Wrapping = fyne.TextWrapWord
 	d.connectionDetails.Selectable = true
-	diagnosticActions := container.NewHBox(d.diagnosticsBtn, d.demoBtn, d.stopDemoBtn)
+	diagnosticActions := container.NewHBox(check, d.diagnosticsBtn, d.demoBtn, d.stopDemoBtn)
 	details := container.NewBorder(nil, nil, nil, diagnosticActions, d.connectionDetails)
-	return container.NewVBox(line, details, widget.NewAccordion(widget.NewAccordionItem("高级连接配置", form)))
+	return container.NewVBox(line, details, advanced)
 }
 
 func (d *Desktop) refreshConnectionDetails(s service.Snapshot) {

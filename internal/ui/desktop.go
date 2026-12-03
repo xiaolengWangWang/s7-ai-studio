@@ -95,6 +95,7 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 		container.NewTabItemWithIcon("点位与读写", theme.ListIcon(), d.pointsPanel()),
 		d.packetTab,
 		d.logTab,
+		container.NewTabItemWithIcon("历史报文", theme.FolderOpenIcon(), d.historyPanel()),
 		container.NewTabItemWithIcon("帮助", theme.HelpIcon(), helpPanel()),
 		container.NewTabItemWithIcon("更新", theme.ViewRefreshIcon(), d.updates.panel()))
 	body := container.NewVScroll(container.NewBorder(top, nil, nil, nil, d.tabs))

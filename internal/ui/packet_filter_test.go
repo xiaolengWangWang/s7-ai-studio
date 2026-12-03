@@ -26,6 +26,20 @@ func TestPacketFilteringAndDetails(t *testing.T) {
 	}
 }
 
+func TestFailedPacketIncludesOnlyItsOwnRequest(t *testing.T) {
+	tx := device.Event{ConnectionID: "first", Operation: "READ", RequestID: 1<<32 + 2, Dir: device.DirTX}
+	other := tx
+	other.ConnectionID = "second"
+	otherID := tx
+	otherID.RequestID = 2
+	failure := tx
+	failure.Dir, failure.Error = device.DirRX, "timeout"
+	got := filteredPackets([]device.Event{other, otherID, tx, failure}, "异常")
+	if len(got) != 2 || got[0].ConnectionID != tx.ConnectionID || got[0].RequestID != tx.RequestID || got[0].Dir != device.DirTX || got[1].Dir != device.DirRX {
+		t.Fatalf("expected failed exchange's TX and RX, got %#v", got)
+	}
+}
+
 func TestPacketFilterClearsSelection(t *testing.T) {
 	d, c := desktop(t, "")
 	s := c.Snapshot()

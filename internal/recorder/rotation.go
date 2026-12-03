@@ -283,10 +283,14 @@ func (r *Recorder) PacketsFile(path string, session int64, limit int) ([]device.
 }
 
 func (r *Recorder) EventsFile(path string, session int64) ([]Event, error) {
+	return r.RecentEventsFile(path, session, -1)
+}
+
+func (r *Recorder) RecentEventsFile(path string, session int64, limit int) ([]Event, error) {
 	db, err := readDatabase(path)
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
-	return (&Recorder{db: db}).Events(session)
+	return (&Recorder{db: db}).events(session, limit)
 }

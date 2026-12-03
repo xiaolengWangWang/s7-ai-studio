@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -516,6 +517,10 @@ func (r *Recorder) Log(session int64, e Event) error {
 
 // Events 按时间正序返回会话的日志。
 func (r *Recorder) Events(session int64) ([]Event, error) {
+	return r.events(session, -1)
+}
+
+func (r *Recorder) events(session int64, limit int) ([]Event, error) {
 	r.dbMu.RLock()
 	defer r.dbMu.RUnlock()
 	columns, err := databaseColumns(r.db, "events")
@@ -532,7 +537,8 @@ func (r *Recorder) Events(session int64) ([]Event, error) {
 		}
 		return fallback
 	}
-	rows, err := r.db.Query(`SELECT time, kind, detail, `+optional("window", "0")+`, `+optional("analysis", "''")+`, `+optional("tx", "NULL")+`, `+optional("rx", "NULL")+`, `+codecColumn+` FROM events WHERE session_id = ? ORDER BY id`, session)
+	rows, err := r.db.Query(`SELECT time, kind, detail, `+optional("window", "0")+`, `+optional("analysis", "''")+`, `+optional("tx", "NULL")+`, `+optional("rx", "NULL")+`, `+codecColumn+`
+		FROM events WHERE session_id = ? ORDER BY id DESC LIMIT ?`, session, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -553,6 +559,7 @@ func (r *Recorder) Events(session int64) ([]Event, error) {
 		e.Time = time.UnixMilli(t)
 		out = append(out, e)
 	}
+	slices.Reverse(out)
 	return out, rows.Err()
 }
 

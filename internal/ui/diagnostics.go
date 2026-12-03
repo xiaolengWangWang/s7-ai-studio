@@ -63,7 +63,7 @@ func (d *Desktop) packetPanel() fyne.CanvasObject {
 	}
 	d.copyPacketBtn = widget.NewButtonWithIcon("复制详情", theme.ContentCopyIcon(), func() { d.app.Clipboard().SetContent(d.wire.Text) })
 	d.packetCount = widget.NewLabel("")
-	d.packetFilterSelect = widget.NewSelect([]string{"全部", "连接", "读取", "异常"}, func(value string) {
+	d.packetFilterSelect = widget.NewSelect([]string{"全部", "连接", "读取", "写入", "异常"}, func(value string) {
 		d.packets.UnselectAll()
 		d.packetSelection = -1
 		d.wire.SetText("")
@@ -134,13 +134,27 @@ func packetSummary(packets []device.Event) string {
 
 // filteredPackets retains the snapshot order, so a selected row always refers to the visible event.
 func filteredPackets(packets []device.Event, filter string) []device.Event {
-	if filter != "连接" && filter != "读取" && filter != "异常" {
+	if filter != "连接" && filter != "读取" && filter != "写入" && filter != "异常" {
 		return packets
+	}
+	type request struct {
+		connection, operation string
+		id                    uint64
+	}
+	failed := make(map[request]bool)
+	if filter == "异常" {
+		for _, e := range packets {
+			if packetFailed(e) && e.ConnectionID != "" {
+				failed[request{e.ConnectionID, e.Operation, e.RequestID}] = true
+			}
+		}
 	}
 	result := make([]device.Event, 0, len(packets))
 	for _, e := range packets {
 		connection := e.Operation == "CONNECT" || e.Operation == "SETUP" || e.Operation == "CONNECTION_STATUS"
-		if (filter == "连接" && connection) || (filter == "读取" && e.Operation == "READ") || (filter == "异常" && packetFailed(e)) {
+		if (filter == "连接" && connection) || (filter == "读取" && e.Operation == "READ") ||
+			(filter == "写入" && e.Operation == "WRITE") ||
+			(filter == "异常" && (packetFailed(e) || e.Dir == device.DirTX && failed[request{e.ConnectionID, e.Operation, e.RequestID}])) {
 			result = append(result, e)
 		}
 	}
