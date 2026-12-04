@@ -246,6 +246,28 @@ func packetText(e device.Event) string {
 		}
 		start := 7 + header
 		paramLength := int(binary.BigEndian.Uint16(raw[13:15]))
+		if e.Dir == device.DirTX && e.Operation == "READ" && raw[8] == 1 &&
+			int(binary.BigEndian.Uint16(raw[2:4])) == len(raw) &&
+			paramLength >= 2 && paramLength <= len(raw)-start && raw[start] == 4 {
+			count := int(raw[start+1])
+			if count > 0 && paramLength == 2+12*count {
+				fmt.Fprintf(&out, "读取批次：%d 项\n", count)
+				for i := 0; i < count; i++ {
+					item := raw[start+2+12*i : start+2+12*(i+1)]
+					if item[0] == 0x12 && item[1] == 10 && item[2] == 0x10 {
+						transport := fmt.Sprintf("0x%02X", item[3])
+						switch item[3] {
+						case 1:
+							transport += " (BIT)"
+						case 2:
+							transport += " (BYTE)"
+						}
+						fmt.Fprintf(&out, "请求项 %d：Transport Size %s · 元素数 %d\n",
+							i+1, transport, binary.BigEndian.Uint16(item[4:6]))
+					}
+				}
+			}
+		}
 		if e.Operation == "SETUP" && paramLength == 8 && len(raw) >= start+8 && raw[start] == 0xf0 {
 			pduLengthLabel := "协商 PDU 长度"
 			if e.Dir == device.DirTX {

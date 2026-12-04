@@ -16,6 +16,7 @@ type Options struct {
 	LocalTSAP, RemoteTSAP uint16
 	Timeout               time.Duration
 	ReadRetries           int
+	SmallPDUReadItemLimit int // Optional item cap when the negotiated PDU is at most 240 bytes.
 	RequestedPDU          uint16
 	Observer              device.Observer
 }

@@ -93,6 +93,7 @@ func (cfg Config) validate() (profile.Profile, s7.Options, error) {
 	}
 	o.Timeout = cfg.Timeout
 	o.ReadRetries = 0
+	o.SmallPDUReadItemLimit = p.SmallPDUReadItemLimit
 	if cfg.VDB < 0 || cfg.VDB > 65535 || cfg.VOffset > 1<<21-1 || (cfg.VDB == 0 && cfg.VOffset != 0) {
 		return p, o, fmt.Errorf("V 映射须提供有效 DB 与偏移")
 	}
@@ -111,7 +112,7 @@ func resolve(p profile.Profile, points []Point) ([]device.Address, error) {
 	for i, x := range points {
 		a, e := profile.ResolveAddress(p, x.Address, x.Type, x.Count)
 		if e != nil {
-			return nil, e
+			return nil, fmt.Errorf("点位 %q（当前类型 %s）配置校验失败，请核对地址写法和 PLC 工程中的数据类型：%w", x.Address, x.Type, e)
 		}
 		if a.Symbol != "" {
 			return nil, fmt.Errorf("本版只支持绝对地址")

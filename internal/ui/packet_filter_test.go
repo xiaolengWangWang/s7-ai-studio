@@ -1,10 +1,27 @@
 package ui
 
 import (
+	"encoding/hex"
 	"s7-ai-studio/internal/device"
 	"strings"
 	"testing"
 )
+
+func TestReadTXShowsTransportFromWire(t *testing.T) {
+	raw, err := hex.DecodeString("0300001f02f080320100000001000e00000401120a10020004000184000fe0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet := device.Event{Dir: device.DirTX, Operation: "READ", Raw: raw}
+	detail := packetText(packet)
+	if !strings.Contains(detail, "读取批次：1 项") || !strings.Contains(detail, "Transport Size 0x02 (BYTE) · 元素数 4") {
+		t.Fatalf("missing wire type: %s", detail)
+	}
+	packet.Raw = raw[:len(raw)-1]
+	if strings.Contains(packetText(packet), "Transport Size") {
+		t.Fatal("truncated request reported a transport size")
+	}
+}
 
 func TestPacketFilteringAndDetails(t *testing.T) {
 	events := []device.Event{{Operation: "CONNECT"}, {Operation: "READ"}, {Operation: "CONNECTION_STATUS"}, {Operation: "WRITE"}}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"s7-ai-studio/internal/device"
+	"strings"
 	"time"
 )
 
@@ -71,10 +72,14 @@ func (c *Client) Read(ctx context.Context, addresses []device.Address) ([]device
 		results[i] = device.ReadResult{Address: a, Quality: "UNKNOWN", Time: time.Now().UTC()}
 		raws[i] = make([]byte, a.ByteLength())
 	}
+	itemLimit := 20
+	if c.pduLength <= 240 && c.opts.SmallPDUReadItemLimit > 0 {
+		itemLimit = min(itemLimit, c.opts.SmallPDUReadItemLimit)
+	}
 	for start := 0; start < len(parts); {
 		end := start
 		responseBytes := 14
-		for end < len(parts) && end-start < 20 {
+		for end < len(parts) && end-start < itemLimit {
 			n := parts[end].address.ByteLength()
 			if 12+12*(end-start+1) > c.pduLength || responseBytes+4+n+n%2 > c.pduLength {
 				break
@@ -94,8 +99,17 @@ func (c *Client) Read(ctx context.Context, addresses []device.Address) ([]device
 		if e != nil {
 			return results, e
 		}
+		beforeExchange := len(events)
 		response, e := c.exchange(ctx, append([]byte{2, 0xf0, 0x80}, req...), "READ", batch, &events)
 		if e != nil {
+			if len(events) > beforeExchange && events[len(events)-1].Status == device.StatusTimeout {
+				var points []string
+				for _, a := range batch[:min(3, len(batch))] {
+					points = append(points, fmt.Sprintf("%s（%s）", readAddressText(a), a.Type))
+				}
+				e = fmt.Errorf("读取批次超时（%d 项，含 %s）。请检查网络及设备状态；若固定批次重复超时，可逐点核对地址、数据类型和长度：%w", len(batch), strings.Join(points, "、"), e)
+				events[len(events)-1].Error = e.Error()
+			}
 			return markUnfinished(results, e), e
 		}
 		if _, e = c.response(response, ref); e != nil {
@@ -127,7 +141,8 @@ func (c *Client) Read(ctx context.Context, addresses []device.Address) ([]device
 				results[owner].Time = time.Now().UTC()
 				if decodeErr != nil {
 					results[owner].Quality = "BAD"
-					results[owner].Error = decodeErr.Error()
+					results[owner].Error = fmt.Sprintf("%s（当前类型 %s）解码失败，请核对数据类型及存储格式：%v",
+						readAddressText(addresses[owner]), addresses[owner].Type, decodeErr)
 				} else {
 					results[owner].Quality = "GOOD"
 					results[owner].Value = v

@@ -15,13 +15,14 @@ type Mapping struct {
 	BaseOffset uint32
 }
 type Profile struct {
-	Family     string
-	Routes     []string
-	Rack, Slot int
-	NeedsTSAP  bool
-	DirectTSAP *TSAPPair
-	VMapping   *Mapping
-	Verified   bool
+	Family                string
+	Routes                []string
+	Rack, Slot            int
+	NeedsTSAP             bool
+	SmallPDUReadItemLimit int
+	DirectTSAP            *TSAPPair
+	VMapping              *Mapping
+	Verified              bool
 }
 
 type TSAPPair struct{ Local, Remote uint16 }
@@ -58,6 +59,7 @@ func Lookup(family string) (Profile, error) {
 	case "s7-200", "s7-200-cn":
 		p.Routes = append(p.Routes, "ppi")
 		p.NeedsTSAP = true
+		p.SmallPDUReadItemLimit = 18
 	case "s7-200-smart":
 		p.DirectTSAP = &TSAPPair{Local: 0x1000, Remote: 0x0300}
 	case "s7-200-smart-g2", "s7-400", "et-200s", "et-200x", "winac", "siplus", "logo", "generic-s7-tcp":

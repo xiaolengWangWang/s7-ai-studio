@@ -148,13 +148,21 @@ func decodeRead(b []byte, addresses []device.Address) ([]device.ReadResult, erro
 				return nil, fmt.Errorf("invalid rejected read item")
 			}
 			r[i].Error = fmt.Sprintf("S7 item error 0x%02x", ret)
+			switch ret {
+			case 0x06:
+				r[i].Error += fmt.Sprintf(" · 设备拒绝请求类型（当前点位类型 %s），请核对设备支持的读取方式", a.Type)
+			case 0x07:
+				r[i].Error += fmt.Sprintf(" · 设备报告类型或长度不匹配（当前点位类型 %s，读取 %d 字节）", a.Type, a.ByteLength())
+			case 0x05, 0x0a:
+				r[i].Error += " · 请核对 DB 编号、字节偏移和读取范围"
+			}
 			continue
 		}
 		bytes := 0
 		switch transport {
 		case 3:
 			if a.Type != "BOOL" || n != 1 {
-				return nil, fmt.Errorf("unexpected bit transport")
+				return nil, fmt.Errorf("%s（当前类型 %s）：收到位响应，位数 %d；请核对 BOOL 类型、位地址和数量", readAddressText(a), a.Type, n)
 			}
 			bytes = 1
 		case 4, 5, 6, 7:
@@ -167,12 +175,15 @@ func decodeRead(b []byte, addresses []device.Address) ([]device.ReadResult, erro
 		default:
 			return nil, fmt.Errorf("unsupported response transport %02x", transport)
 		}
-		if bytes != a.ByteLength() || bytes > len(p.data)-offset {
-			return nil, fmt.Errorf("read item length mismatch")
+		if bytes > len(p.data)-offset {
+			return nil, fmt.Errorf("%s（当前类型 %s）：响应数据不完整，声明 %d 字节，实际剩余 %d 字节", readAddressText(a), a.Type, bytes, len(p.data)-offset)
+		}
+		if bytes != a.ByteLength() {
+			return nil, fmt.Errorf("%s（当前类型 %s）：预期 %d 字节，收到 %d 字节；请核对数据类型和读取数量", readAddressText(a), a.Type, a.ByteLength(), bytes)
 		}
 		v, err := device.DecodeValue(a, p.data[offset:offset+bytes])
 		if err != nil {
-			r[i].Error = err.Error()
+			r[i].Error = fmt.Sprintf("%s（当前类型 %s）解码失败，请核对数据类型及存储格式：%v", readAddressText(a), a.Type, err)
 		} else {
 			r[i].Quality = "GOOD"
 			r[i].Value = v
@@ -189,4 +200,11 @@ func decodeRead(b []byte, addresses []device.Address) ([]device.ReadResult, erro
 		return nil, fmt.Errorf("extra read data")
 	}
 	return r, nil
+}
+
+func readAddressText(a device.Address) string {
+	if a.Original != "" {
+		return a.Original
+	}
+	return a.String()
 }

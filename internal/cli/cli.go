@@ -195,6 +195,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, dial dial
 	}
 	opts := s7.DefaultOptions()
 	opts.LocalTSAP, opts.RemoteTSAP, opts.Timeout = l, r, *timeout
+	opts.SmallPDUReadItemLimit = p.SmallPDUReadItemLimit
 	var recording *recorder.Recorder
 	var session int64
 	if *recordDir != "" {

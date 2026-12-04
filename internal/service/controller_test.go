@@ -106,6 +106,85 @@ func TestHistoryReadsArchivedSimulatorPackets(t *testing.T) {
 	}
 }
 
+func TestClassicS7200SmallPDUBatchesUseByteTransport(t *testing.T) {
+	memory := simulator.NewMemory()
+	a, err := device.ParseAddress("DB1.R508", "REAL", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Set(a, binary.BigEndian.AppendUint32(nil, math.Float32bits(85.25))); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := simulator.New(simulator.Options{Memory: memory, PDULimit: 240})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	defer srv.Close()
+	go srv.Serve(context.Background(), listener)
+
+	c := newController(t, Options{})
+	cfg := DefaultConfig()
+	cfg.Family, cfg.Target, cfg.RemoteTSAP = "s7-200", listener.Addr().String(), "0x0201"
+	if err := c.Connect(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	points := make([]Point, 20)
+	for i := range points {
+		points[i] = Point{Address: "DB1.R508", Type: "REAL", Count: 1}
+	}
+	points[1] = Point{Address: "MK0.X0.0", Type: "BOOL", Count: 1}
+	if err := c.Read(context.Background(), points); err != nil {
+		t.Fatal(err)
+	}
+	s := c.Snapshot()
+	if s.Connection.PDULength != 240 || len(s.Results) != 20 || s.Results[0].Value.Real != 85.25 {
+		t.Fatalf("unexpected negotiated PDU or results: %d, %+v", s.Connection.PDULength, s.Results)
+	}
+	for _, result := range s.Results {
+		if result.Quality != "GOOD" {
+			t.Fatalf("bad read result: %+v", result)
+		}
+	}
+	var batches []device.Event
+	for _, packet := range s.Packets {
+		if packet.Operation == "READ" && packet.Dir == device.DirTX {
+			batches = append(batches, packet)
+		}
+	}
+	if len(batches) != 2 || len(batches[0].Targets) != 18 || len(batches[1].Targets) != 2 {
+		t.Fatalf("expected 18+2 read items, got %+v", batches)
+	}
+	raw := batches[0].Raw
+	if len(raw) < 37 || raw[22] != 0x02 || binary.BigEndian.Uint16(raw[23:25]) != 4 || raw[34] != 0x01 {
+		t.Fatalf("expected REAL to use BYTE x 4 and BOOL to use BIT, got %x", raw)
+	}
+}
+
+func TestPointTypeMismatchExplainsWhichPoint(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Target = "127.0.0.1:102"
+	_, err := cfg.CheckPointAddresses([]Point{{Address: "DB1.DBW4", Type: "REAL", Count: 1}})
+	if err == nil || !strings.Contains(err.Error(), "DB1.DBW4") || !strings.Contains(err.Error(), "当前类型 REAL") {
+		t.Fatalf("type mismatch error = %v", err)
+	}
+}
+
+func TestReadTimeoutIdentifiesAffectedBatch(t *testing.T) {
+	_, target := peer(t, simulator.Fault{Delay: 400 * time.Millisecond})
+	c := newController(t, Options{})
+	connect(t, c, target)
+	err := c.Read(context.Background(), []Point{{Address: "DB1.R508", Type: "REAL", Count: 1}})
+	if err == nil || !strings.Contains(err.Error(), "读取批次超时") ||
+		!strings.Contains(err.Error(), "DB1.R508（REAL）") || !strings.Contains(err.Error(), "i/o timeout") {
+		t.Fatalf("timeout error = %v", err)
+	}
+}
+
 func TestCheckConnectionConfigResolvesTSAP(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Target = "127.0.0.1:102"

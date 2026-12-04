@@ -67,6 +67,8 @@ func (c *Controller) ReadEach(ctx context.Context, points []Point) error {
 		}
 		if err != nil {
 			msg += " · " + err.Error()
+		} else if len(issues) > 0 {
+			msg += " · " + strings.Join(issues[:min(3, len(issues))], "; ")
 		}
 		c.logLocked(level, LogRead, msg, kind, s.readLogPacket())
 	}
@@ -124,6 +126,9 @@ func (c *Controller) readWithPollSeq(ctx context.Context, points []Point, genera
 			if e != nil || len(failures) > 0 {
 				level, kind = LogWarning, recorder.EventReadFail
 			}
+			if e == nil && len(failures) > 0 {
+				msg += " · " + strings.Join(failures[:min(3, len(failures))], "; ")
+			}
 			c.logLocked(level, LogRead, msg, kind, s.readLogPacket())
 		} else if e != nil || len(failures) > 0 {
 			key := msg + "|" + strings.Join(failures, "|")
@@ -169,7 +174,7 @@ func readIssues(results []device.ReadResult) []string {
 		if address == "" {
 			address = r.Address.String()
 		}
-		failures = append(failures, strings.TrimSpace(fmt.Sprintf("%s · %s %s", address, r.Quality, r.Error)))
+		failures = append(failures, strings.TrimSpace(fmt.Sprintf("%s（%s） · %s %s", address, r.Address.Type, r.Quality, r.Error)))
 	}
 	sort.Strings(failures)
 	return failures

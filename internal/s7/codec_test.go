@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"s7-ai-studio/internal/device"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +40,27 @@ func TestReadPDUItemErrors(t *testing.T) {
 	r, e := decodeRead(fromHex("3203000000010002000c00000402ff0400200000002a05000000"), []device.Address{a, other})
 	if e != nil || len(r) != 2 || r[0].Quality != "GOOD" || r[0].Value.Integer != "42" || r[1].Quality != "BAD" || r[1].Error == "" {
 		t.Fatalf("%+v %v", r, e)
+	}
+}
+
+func TestReadTypeRejectionsIdentifyTypeWithoutLosingOtherPoints(t *testing.T) {
+	a, err := device.ParseAddress("DB1.R508", "REAL", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[byte]string{0x06: "设备拒绝请求类型", 0x07: "类型或长度不匹配", 0x05: "字节偏移"} {
+		pdu := fromHex("3203000000010002000c0000040206000000ff04002042aa8000")
+		pdu[14] = code
+		points, err := decodeRead(pdu, []device.Address{a, a})
+		if err != nil || len(points) != 2 || !strings.Contains(points[0].Error, want) ||
+			points[1].Quality != "GOOD" || points[1].Value.Real != 85.25 {
+			t.Fatalf("code %02x: %+v, %v", code, points, err)
+		}
+	}
+	shortPDU := fromHex("3203000000010002000600000401ff0400100000")
+	_, err = decodeRead(shortPDU, []device.Address{a})
+	if err == nil || !strings.Contains(err.Error(), "DB1.R508（当前类型 REAL）：预期 4 字节，收到 2 字节") {
+		t.Fatalf("length error = %v", err)
 	}
 }
 func TestPDUReferenceAndLengthValidation(t *testing.T) {
