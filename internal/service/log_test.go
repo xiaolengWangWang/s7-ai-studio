@@ -108,9 +108,13 @@ func TestReadAndWriteLogsLinkTheirResponseTimes(t *testing.T) {
 	if !archived["CONNECT_CONFIG"] || !archived["WRITE"] || !archived["WRITE_READBACK"] {
 		t.Fatalf("expected connection and timed write archives: %+v", events)
 	}
-	timeout := device.Event{Dir: device.DirRX, Status: device.StatusTimeout, RTT: 250*time.Millisecond + 123*time.Microsecond}
+	timeout := device.Event{RequestID: 1, Dir: device.DirRX, Status: device.StatusTimeout, RTT: 250*time.Millisecond + 123*time.Microsecond}
 	if got := packetTiming(timeout); got != "等待超时 250.123 ms" {
 		t.Fatalf("timeout label = %q", got)
+	}
+	instant := device.Event{RequestID: 2, Dir: device.DirRX, Status: device.StatusSuccess, Raw: []byte{3}}
+	if got := packetTiming(instant); got != "响应时间 0.000 ms" {
+		t.Fatalf("sub-clock-tick response label = %q", got)
 	}
 }
 

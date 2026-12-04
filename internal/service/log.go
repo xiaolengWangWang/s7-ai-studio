@@ -37,7 +37,7 @@ type LogEntry struct {
 }
 
 func packetTiming(packet device.Event) string {
-	if packet.Dir != device.DirRX || packet.RTT <= 0 {
+	if packet.Dir != device.DirRX || packet.RequestID == 0 || packet.RTT < 0 {
 		return ""
 	}
 	elapsed := fmt.Sprintf("%.3f ms", float64(packet.RTT)/float64(time.Millisecond))
