@@ -186,6 +186,8 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.copyResultBtn = widget.NewButtonWithIcon("复制结果", theme.ContentCopyIcon(), d.copyResults)
 	d.tableInfo = widget.NewLabel("")
 	d.tableInfo.Truncation = fyne.TextTruncateEllipsis
+	d.pollingTiming = widget.NewLabel("")
+	d.pollingTiming.Wrapping = fyne.TextWrapWord
 	fields := container.NewBorder(nil, nil, widget.NewLabel("地址"), container.NewHBox(widget.NewLabel("类型"), d.kind, widget.NewLabel("数量"), container.NewGridWrap(fyne.NewSize(75, 36), d.count)), d.addresses)
 	actions := container.NewBorder(nil, nil, container.NewHBox(d.readBtn, d.pollBtn, d.stopPollBtn, widget.NewLabel("间隔（ms）"), container.NewGridWrap(fyne.NewSize(90, 36), d.interval)), container.NewHBox(d.importBtn, d.clearTableBtn, d.copyResultBtn))
 	hint := widget.NewLabel("viSCADA 物模型导出（.xlsx）或 CSV：按“属性标识/地址”列读取，“模拟值/期望值”列用于核对。多个地址跨 PDU 读取时不是同一时刻的原子快照。")
@@ -235,7 +237,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	status := container.NewVScroll(d.writeStatus)
 	status.SetMinSize(fyne.NewSize(0, 64))
 	bottom := container.NewVBox(widget.NewSeparator(), writeLine, status)
-	return container.NewBorder(container.NewVBox(fields, actions, d.tableInfo, hint), bottom, nil, nil, container.NewStack(d.table, container.NewCenter(d.emptyHint)))
+	return container.NewBorder(container.NewVBox(fields, actions, d.pollingTiming, d.tableInfo, hint), bottom, nil, nil, container.NewStack(d.table, container.NewCenter(d.emptyHint)))
 }
 
 // resultRows 把读数转成表格行，并按点表期望值核对；返回各行核对结论。

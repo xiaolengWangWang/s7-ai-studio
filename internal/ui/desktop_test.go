@@ -14,6 +14,7 @@ import (
 	"s7-ai-studio/platform"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func desktop(t *testing.T, dir string) (*Desktop, *service.Controller) {
@@ -35,6 +36,40 @@ func TestDesktopReadOnlyByDefault(t *testing.T) {
 	}
 	if !strings.Contains(d.heading.Text, "0.2.0") || !strings.Contains(d.heading.Text, "正式版") || strings.Contains(d.heading.Text, "预览") {
 		t.Fatal("missing official version label")
+	}
+}
+
+func TestEmbeddedHelpIsReadableUTF8(t *testing.T) {
+	if !utf8.ValidString(helpMarkdown) || strings.ContainsRune(helpMarkdown, 0) ||
+		!strings.HasPrefix(helpMarkdown, "# S7 AI Studio 帮助手册") {
+		t.Fatal("embedded help must contain the readable UTF-8 manual")
+	}
+}
+
+func TestSMARTPointPreviewUsesConfiguredMapping(t *testing.T) {
+	d, c := desktop(t, "")
+	d.family.SetSelected("s7-200-smart")
+	d.target.SetText("127.0.0.1:102")
+	d.localTSAP.SetText("10.00")
+	d.remoteTSAP.SetText("03.00")
+	d.addresses.SetText("V520, DB1.X0.2")
+	d.kind.SetSelected("LREAL")
+	cfg, err := d.config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := cfg.CheckConnectionConfig()
+	if err != nil || info.LocalTSAP != 0x1000 || info.RemoteTSAP != 0x0300 || info.VMapping.DB != 1 {
+		t.Fatalf("SMART settings = %+v, %v", info, err)
+	}
+	text := d.pointAddressPreview(cfg)
+	for _, want := range []string{"V520 → DB1 字节 520 · LREAL · 8 字节", "DB1.X0.2 → DB1.DBX0.2 · BOOL · 1 字节"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %q", want, text)
+		}
+	}
+	if c.Snapshot().State != "disconnected" {
+		t.Fatal("configuration preview attempted a connection")
 	}
 }
 func TestDesktopDemoAndWriteConfirmation(t *testing.T) {

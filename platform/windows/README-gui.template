@@ -10,7 +10,7 @@ S7 AI Studio {{VERSION}} — Windows x64 GUI 正式版
 
 现场连接：
 填写明确的 host:port，选择系列并按现场填写高级参数。
-200/SMART、400、LOGO 等档案需要显式 Remote TSAP；V 地址需要明确的 V 到 DB 映射。
+S7-200 SMART 直连默认 Local 0x1000 / Remote 0x0300，V 区对应 DB1 同字节偏移。经典 S7-200、SMART G2、400、LOGO 等请按现场填写 Remote TSAP 和适用的 V 区映射。
 连接后可读取一次或轮询。多个地址以逗号分隔，写入每次只能指定一个地址。
 数组值以逗号分隔；RAW 使用 AA,00,FF；STRING 的扩展字符按 Windows-1252 编解码。
 目标框按回车连接，地址框按回车读取；写入值框按回车只会打开写入确认框。

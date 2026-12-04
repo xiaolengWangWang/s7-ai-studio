@@ -47,6 +47,7 @@ type Desktop struct {
 	tabs                                                                                                     *container.AppTabs
 	packetTab, logTab                                                                                        *container.TabItem
 	tableInfo                                                                                                *widget.Label
+	pollingTiming                                                                                            *widget.Label
 	pointTable                                                                                               *pointtable.Table
 	meta                                                                                                     map[string]pointtable.Point
 	allowWrite                                                                                               *widget.Check
@@ -296,6 +297,8 @@ func (d *Desktop) refresh(s service.Snapshot) {
 	info, infoImportance := d.tableSummary(verdicts)
 	setText(d.tableInfo, info, infoImportance)
 	visible(d.tableInfo, info != "")
+	setText(d.pollingTiming, pollingTimingText(s), widget.MediumImportance)
+	visible(d.pollingTiming, s.Polling || s.PollingTiming.Samples > 0)
 	visible(d.emptyHint, len(d.rows) == 0)
 	writeText, importance := "写入默认关闭。勾选“允许写入”后，仍须在确认框核对目标、地址、类型与值。", widget.MediumImportance
 	if r := s.WriteResult; r != nil {

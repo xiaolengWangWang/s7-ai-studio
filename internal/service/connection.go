@@ -14,6 +14,7 @@ import (
 
 type ConnectionInfo struct {
 	LocalTSAP, RemoteTSAP uint16
+	VMapping              profile.Mapping
 	Rack, Slot            int
 	RackSlotKnown         bool
 	PDULength             int
@@ -29,7 +30,10 @@ type ConnectionResources struct {
 
 func connectionInfo(cfg Config, p profile.Profile, opts s7.Options) ConnectionInfo {
 	info := ConnectionInfo{LocalTSAP: opts.LocalTSAP, RemoteTSAP: opts.RemoteTSAP}
-	if strings.TrimSpace(cfg.RemoteTSAP) == "" {
+	if p.VMapping != nil {
+		info.VMapping = *p.VMapping
+	}
+	if p.DirectTSAP == nil && strings.TrimSpace(cfg.RemoteTSAP) == "" {
 		info.RackSlotKnown = true // The profile encoded the selected rack and slot.
 	} else if kind := opts.RemoteTSAP >> 8; kind >= 1 && kind <= 3 {
 		switch p.Family {

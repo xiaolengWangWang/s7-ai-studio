@@ -13,6 +13,26 @@ func TestProfilesDoNotClaimValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTSAP(t *testing.T) {
+	for text, want := range map[string]uint16{
+		"03.00": 0x0300, " 10.02 ": 0x1002, "ff.FF": 0xffff, "00.00": 0,
+		"0x0300": 0x0300, "768": 0x0300, "01400": 0x0300,
+	} {
+		got, err := ParseTSAP(text)
+		if err != nil || got == nil || *got != want {
+			t.Errorf("ParseTSAP(%q) = %v, %v; want 0x%04X", text, got, err, want)
+		}
+	}
+	if got, err := ParseTSAP(" "); got != nil || err != nil {
+		t.Errorf("blank TSAP = %v, %v", got, err)
+	}
+	for _, text := range []string{"3.00", "03.0", "+3.00", "03.+0", "03. 0", "03.00.00", "03.G0", "0x10000"} {
+		if _, err := ParseTSAP(text); err == nil {
+			t.Errorf("invalid TSAP accepted: %q", text)
+		}
+	}
+}
 func TestExplicitTSAPOverridesRackSlot(t *testing.T) {
 	p, _ := Lookup("s7-300")
 	l, r, e := ConnectionTSAP(p, 0, 2, nil, nil)
@@ -37,7 +57,7 @@ func TestExplicitTSAPOverridesRackSlot(t *testing.T) {
 	}
 }
 func TestVAddressMappingRequiresProfile(t *testing.T) {
-	p, _ := Lookup("s7-200-smart")
+	p, _ := Lookup("s7-200")
 	if _, e := ResolveAddress(p, "VW100", "INT", 1); e == nil {
 		t.Fatal("missing mapping accepted")
 	}

@@ -30,7 +30,7 @@ func (c *Controller) ReadEach(ctx context.Context, points []Point) error {
 	c.mu.Lock()
 	if c.s == s && !c.closed {
 		c.stopPollLocked()
-		s.readFault = device.Event{}
+		s.readFault, s.lastRead = device.Event{}, device.Event{}
 		c.snap.Results = nil
 		c.snap.LastError = ""
 		c.snap.ReadingEach = true
@@ -68,7 +68,7 @@ func (c *Controller) ReadEach(ctx context.Context, points []Point) error {
 		if err != nil {
 			msg += " · " + err.Error()
 		}
-		c.logLocked(level, LogRead, msg, kind, s.readFault)
+		c.logLocked(level, LogRead, msg, kind, s.readLogPacket())
 	}
 	c.mu.Unlock()
 	if err != nil {
@@ -96,7 +96,10 @@ func (c *Controller) readWithPollSeq(ctx context.Context, points []Point, genera
 		return nil // A stopped poll may have been waiting behind point verification.
 	}
 	if c.s == s && !c.closed {
-		s.readFault = device.Event{}
+		s.readFault, s.lastRead = device.Event{}, device.Event{}
+		if generation != 0 {
+			s.pollTimingSeq = seq
+		}
 		c.snap.ReadingEach = false
 		c.snap.ReadCompleted, c.snap.ReadTotal = 0, 0
 		c.snap.Revision++
@@ -104,6 +107,7 @@ func (c *Controller) readWithPollSeq(ctx context.Context, points []Point, genera
 	c.mu.Unlock()
 	rr, e := s.d.Read(ctx, aa)
 	c.mu.Lock()
+	s.pollTimingSeq = 0
 	if c.s == s && !c.closed && (generation == 0 || (seq == 0 && c.snap.Polling) || (seq != 0 && (c.pollSeq == seq || (!c.snap.Polling && c.pollSeq == seq+1)))) {
 		c.snap.Results = rr
 		c.snap.LastError = ""
@@ -120,7 +124,7 @@ func (c *Controller) readWithPollSeq(ctx context.Context, points []Point, genera
 			if e != nil || len(failures) > 0 {
 				level, kind = LogWarning, recorder.EventReadFail
 			}
-			c.logLocked(level, LogRead, msg, kind, s.readFault)
+			c.logLocked(level, LogRead, msg, kind, s.readLogPacket())
 		} else if e != nil || len(failures) > 0 {
 			key := msg + "|" + strings.Join(failures, "|")
 			if key != c.pollFailure {
@@ -128,11 +132,11 @@ func (c *Controller) readWithPollSeq(ctx context.Context, points []Point, genera
 				if len(failures) > 0 {
 					msg += " · " + strings.Join(failures, "; ")
 				}
-				c.logLocked(LogWarning, LogPolling, msg, recorder.EventReadFail, s.readFault)
+				c.logLocked(LogWarning, LogPolling, msg, recorder.EventReadFail, s.readLogPacket())
 			}
 		} else if c.pollFailure != "" {
 			c.pollFailure = ""
-			c.logLocked(LogInfo, LogPolling, "轮询读取已恢复", recorder.EventReadOK, device.Event{})
+			c.logLocked(LogInfo, LogPolling, "轮询读取已恢复", recorder.EventReadOK, s.lastRead)
 		}
 		c.snap.Revision++
 	}
@@ -146,6 +150,13 @@ func (c *Controller) readWithPollSeq(ctx context.Context, points []Point, genera
 		}
 	}
 	return e
+}
+
+func (s *session) readLogPacket() device.Event {
+	if s.readFault.Dir == device.DirRX {
+		return s.readFault
+	}
+	return s.lastRead
 }
 
 func readIssues(results []device.ReadResult) []string {
@@ -187,6 +198,7 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 	want, _ := device.EncodeValue(a, v)
 	c.mu.Lock()
 	if c.s == s && !c.closed {
+		s.lastWrite, s.lastRead = device.Event{}, device.Event{}
 		c.snap.ReadCompleted, c.snap.ReadTotal = 0, 0
 		c.snap.Revision++
 	}
@@ -218,15 +230,28 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 		if e != nil {
 			c.snap.LastError = e.Error()
 		}
-		level := LogInfo
-		if e != nil || result.State != "CONFIRMED" || readback != "一致" {
-			level = LogWarning
+		writeLevel := LogInfo
+		if writeErr != nil || result.State != "CONFIRMED" {
+			writeLevel = LogWarning
 		}
-		msg := fmt.Sprintf("写入 %s · %s · 读回%s", req.Point.Address, result.State, readback)
+		msg := fmt.Sprintf("写入 %s · %s", req.Point.Address, result.State)
 		if result.Error != "" {
 			msg += " · " + result.Error
 		}
-		c.logLocked(level, LogWrite, msg, "WRITE", device.Event{})
+		c.logLocked(writeLevel, LogWrite, msg, "WRITE", s.lastWrite)
+		if result.State == "CONFIRMED" {
+			readbackLevel := LogInfo
+			if e != nil || readback != "一致" {
+				readbackLevel = LogWarning
+			}
+			msg := fmt.Sprintf("写入后读回 %s · %s", req.Point.Address, readback)
+			if e != nil {
+				msg += " · " + e.Error()
+			} else if len(rr) == 1 && rr[0].Error != "" {
+				msg += " · " + rr[0].Error
+			}
+			c.logLocked(readbackLevel, LogWrite, msg, "WRITE_READBACK", s.lastRead)
+		}
 	}
 	c.mu.Unlock()
 	if e != nil {
@@ -252,6 +277,8 @@ func (c *Controller) StartPolling(ctx context.Context, points []Point, interval 
 	c.pollCancel = cancel
 	seq, gen := c.pollSeq, c.snap.Generation
 	c.snap.Polling = true
+	c.pollSamples = nil
+	c.snap.PollingTiming = PollingTiming{}
 	c.pollFailure = ""
 	c.logLocked(LogInfo, LogPolling, fmt.Sprintf("轮询已启动 · %d 点 · 间隔 %s", len(points), interval), "POLL_START", device.Event{})
 	c.snap.Revision++

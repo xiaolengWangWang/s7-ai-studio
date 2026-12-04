@@ -43,8 +43,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, dial dial
 	timeout := fs.Duration("timeout", time.Second, "timeout for each network exchange")
 	rack := fs.Int("rack", -1, "rack override; default comes from the profile")
 	slot := fs.Int("slot", -1, "slot override; default comes from the profile")
-	localText := fs.String("local-tsap", "", "local TSAP, e.g. 0x0100")
-	remoteText := fs.String("remote-tsap", "", "remote TSAP from PLC/gateway configuration")
+	localText := fs.String("local-tsap", "", "local TSAP, e.g. 0x0100 or 01.00")
+	remoteText := fs.String("remote-tsap", "", "remote TSAP from PLC/gateway configuration, e.g. 0x0300 or 03.00")
 	vDB := fs.Int("v-db", -1, "explicit V/VM mapping DB number")
 	vOffset := fs.Uint("v-offset", 0, "explicit V/VM mapping base byte offset")
 	pointsFile := fs.String("points", "", "point table for verify: viSCADA property export (.xlsx) or .csv")
@@ -86,11 +86,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, dial dial
 	if *slot == -1 {
 		*slot = p.Slot
 	}
-	local, err := parseTSAP(*localText)
+	local, err := profile.ParseTSAP(*localText)
 	if err != nil {
 		return inputError(err)
 	}
-	remote, err := parseTSAP(*remoteText)
+	remote, err := profile.ParseTSAP(*remoteText)
 	if err != nil {
 		return inputError(err)
 	}
@@ -105,6 +105,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, dial dial
 		p.VMapping = &profile.Mapping{DB: uint16(*vDB), BaseOffset: uint32(*vOffset)}
 	} else if *vOffset != 0 {
 		return inputError(fmt.Errorf("-v-offset requires -v-db"))
+	} else {
+		p.VMapping = p.DefaultVMapping(l, r)
 	}
 	typed := false
 	fs.Visit(func(f *flag.Flag) { typed = typed || f.Name == "type" })
@@ -294,18 +296,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, dial dial
 		return 1
 	}
 	return code
-}
-
-func parseTSAP(text string) (*uint16, error) {
-	if text == "" {
-		return nil, nil
-	}
-	n, err := strconv.ParseUint(text, 0, 16)
-	if err != nil {
-		return nil, fmt.Errorf("invalid TSAP %q: %w", text, err)
-	}
-	u := uint16(n)
-	return &u, nil
 }
 
 type verifyItem struct {

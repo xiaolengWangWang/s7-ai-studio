@@ -29,7 +29,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 	detail.TextStyle = fyne.TextStyle{Monospace: true}
 	copyDetail := widget.NewButton("复制详情", func() { d.app.Clipboard().SetContent(detail.Text) })
 	copyDetail.Disable()
-	var showEvents *widget.Button
+	var showEvents, exportSession *widget.Button
 	var packets []device.Event
 	var archived []recorder.Session
 	paths := make(map[string]string)
@@ -50,6 +50,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 	}
 	clearPackets := func() {
 		showEvents.Disable()
+		exportSession.Disable()
 		list.UnselectAll()
 		packets = nil
 		list.Refresh()
@@ -137,6 +138,31 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 		})
 	})
 	showEvents.Disable()
+	exportSession = widget.NewButton("导出会话", func() {
+		index := sessions.SelectedIndex()
+		if index < 0 || index >= len(archived) {
+			return
+		}
+		file, s := paths[files.Selected], archived[index]
+		d.run(func(ctx context.Context) error {
+			events, err := d.controller.HistoryEvents(file, s.ID, exportEventLimit)
+			if err != nil {
+				return err
+			}
+			packets, err := d.controller.HistoryPackets(file, s.ID, exportPacketLimit)
+			if err != nil {
+				return err
+			}
+			content := formatHistoryExport(file, s, events, packets)
+			fyne.Do(func() {
+				if ctx.Err() == nil {
+					d.saveHistoryExport(content)
+				}
+			})
+			return nil
+		})
+	})
+	exportSession.Disable()
 	sessions.OnChanged = func(name string) {
 		clearPackets()
 		index := sessions.SelectedIndex()
@@ -145,6 +171,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 		}
 		file, s := paths[files.Selected], archived[index]
 		showEvents.Enable()
+		exportSession.Enable()
 		load("正在读取报文…", func() (func(), error) {
 			result, err := d.controller.HistoryPackets(file, s.ID, historyPacketLimit)
 			return func() {
@@ -182,7 +209,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 			}, err
 		})
 	})
-	top := container.NewVBox(container.NewBorder(nil, nil, refresh, copyDetail, files), container.NewBorder(nil, nil, nil, showEvents, sessions), status)
+	top := container.NewVBox(container.NewBorder(nil, nil, refresh, copyDetail, files), container.NewBorder(nil, nil, nil, container.NewHBox(showEvents, exportSession), sessions), status)
 	split := container.NewHSplit(list, container.NewScroll(detail))
 	split.Offset = .42
 	return container.NewBorder(top, nil, nil, nil, split)

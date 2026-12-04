@@ -82,14 +82,27 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.vdb = entry("0", "0 = 未映射")
 	d.voffset = entry("0", "字节偏移")
 	form := widget.NewForm(widget.NewFormItem("Rack / Slot", container.NewGridWithColumns(2, d.rack, d.slot)), widget.NewFormItem("Local / Remote TSAP", container.NewGridWithColumns(2, d.localTSAP, d.remoteTSAP)), widget.NewFormItem("超时（ms）", d.timeout), widget.NewFormItem("V 映射 DB / 偏移", container.NewGridWithColumns(2, d.vdb, d.voffset)))
-	tsapHint := widget.NewLabel("右侧 Remote TSAP 必填。使用 PLC、模块或网关配置的实际值，例如 10.02 填 0x1002。")
+	tsapHint := widget.NewLabel("")
 	tsapHint.Wrapping = fyne.TextWrapWord
 	tsapHint.Hide()
 	advanced = widget.NewAccordion(widget.NewAccordionItem("高级连接配置", container.NewVBox(tsapHint, form)))
 	d.family.OnChanged = func(family string) {
 		p, _ := profile.Lookup(family)
-		visible(tsapHint, p.NeedsTSAP)
-		if p.NeedsTSAP {
+		d.localTSAP.SetPlaceHolder("默认 0x0100")
+		d.remoteTSAP.SetPlaceHolder("按现场配置")
+		d.vdb.SetPlaceHolder("0 = 未映射")
+		visible(tsapHint, p.NeedsTSAP || p.DirectTSAP != nil)
+		switch {
+		case p.DirectTSAP != nil:
+			d.localTSAP.SetPlaceHolder(fmt.Sprintf("默认 0x%04X", p.DirectTSAP.Local))
+			d.remoteTSAP.SetPlaceHolder(fmt.Sprintf("默认 0x%04X", p.DirectTSAP.Remote))
+			d.vdb.SetPlaceHolder("留 0 时按直连配置")
+			tsapHint.SetText(fmt.Sprintf("SMART 直连默认 TSAP 0x%04X → 0x%04X，V 区映射到 DB1（同字节偏移）。网关或自定义 TSAP 下请填写实际 V 映射。", p.DirectTSAP.Local, p.DirectTSAP.Remote))
+		case p.NeedsTSAP:
+			tsapHint.SetText("右侧 Remote TSAP 必填。使用 PLC、模块或网关配置的实际值，支持 10.02 或 0x1002。")
+			if family == "s7-200" || family == "s7-200-cn" {
+				tsapHint.SetText(tsapHint.Text + " 如果现场是 S7-200 SMART，请选择 s7-200-smart。")
+			}
 			advanced.Open(0)
 		}
 	}
@@ -107,7 +120,22 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 		if info.RackSlotKnown {
 			text += fmt.Sprintf("\n路由机架 %d / 槽 %d", info.Rack, info.Slot)
 		}
-		dialog.ShowInformation("配置有效，未发起连接", text, d.win)
+		if info.VMapping.DB != 0 {
+			text += fmt.Sprintf("\nV 区映射：DB%d，基址偏移 %d 字节", info.VMapping.DB, info.VMapping.BaseOffset)
+		} else {
+			switch cfg.Family {
+			case "s7-200", "s7-200-cn", "s7-200-smart", "s7-200-smart-g2", "logo":
+				text += "\nV 区未配置映射。"
+			}
+		}
+		if strings.TrimSpace(d.addresses.Text) != "" {
+			text += "\n\n" + d.pointAddressPreview(cfg)
+		}
+		detail := widget.NewLabel(text)
+		detail.Selectable, detail.Wrapping = true, fyne.TextWrapWord
+		view := container.NewVScroll(detail)
+		view.SetMinSize(fyne.NewSize(420, 200))
+		dialog.ShowCustom("配置检查 · 未发起连接", "关闭", view, d.win)
 	})
 	d.diagnosticsBtn = widget.NewButtonWithIcon("查询设备连接数", theme.ViewRefreshIcon(), func() {
 		d.run(func(ctx context.Context) error {
@@ -124,6 +152,31 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	diagnosticActions := container.NewHBox(check, d.diagnosticsBtn, d.demoBtn, d.stopDemoBtn)
 	details := container.NewBorder(nil, nil, nil, diagnosticActions, d.connectionDetails)
 	return container.NewVBox(line, details, advanced)
+}
+
+func (d *Desktop) pointAddressPreview(cfg service.Config) string {
+	points, err := d.points()
+	if err != nil {
+		return "点位检查失败：" + err.Error()
+	}
+	addresses, err := cfg.CheckPointAddresses(points)
+	if err != nil {
+		return "点位检查失败：" + err.Error()
+	}
+	const maxPreview = 6
+	var text strings.Builder
+	fmt.Fprintf(&text, "点位检查通过 · %d 个点", len(addresses))
+	for _, address := range addresses[:min(len(addresses), maxPreview)] {
+		target := address.String()
+		if address.Area == "DB" && address.Type != "BOOL" {
+			target = fmt.Sprintf("DB%d 字节 %d", address.DBNumber, address.ByteOffset)
+		}
+		fmt.Fprintf(&text, "\n%s → %s · %s · %d 字节", address.Original, target, address.Type, address.ByteLength())
+	}
+	if len(addresses) > maxPreview {
+		text.WriteString("\n仅预览前 6 个点。")
+	}
+	return text.String()
 }
 
 func (d *Desktop) refreshConnectionDetails(s service.Snapshot) {

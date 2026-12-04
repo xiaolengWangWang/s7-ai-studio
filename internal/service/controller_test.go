@@ -1,13 +1,17 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
 	"s7-ai-studio/internal/device"
+	"s7-ai-studio/internal/profile"
 	"s7-ai-studio/internal/recorder"
 	"s7-ai-studio/internal/s7"
 	"s7-ai-studio/internal/simulator"
@@ -117,6 +121,62 @@ func TestCheckConnectionConfigResolvesTSAP(t *testing.T) {
 	info, err = cfg.CheckConnectionConfig()
 	if err != nil || info.RemoteTSAP != 0x1002 || info.LocalTSAP != 0x0100 || info.RackSlotKnown {
 		t.Fatalf("configured connection = %+v, %v", info, err)
+	}
+}
+
+func TestSMARTDirectReadsV520AsLREAL(t *testing.T) {
+	c := newController(t, Options{})
+	memory := simulator.NewMemory()
+	a, err := device.ParseAddress("DB1.DBL520", "LREAL", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const expected = 0.6724
+	raw := binary.BigEndian.AppendUint64(nil, math.Float64bits(expected))
+	if err := memory.Set(a, raw); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := simulator.New(simulator.Options{Memory: memory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	defer srv.Close()
+	go srv.Serve(context.Background(), listener)
+	cfg := DefaultConfig()
+	cfg.Family, cfg.Target = "s7-200-smart", listener.Addr().String()
+	info, err := cfg.CheckConnectionConfig()
+	if err != nil || info.LocalTSAP != 0x1000 || info.RemoteTSAP != 0x0300 || info.RackSlotKnown {
+		t.Fatalf("SMART config = %+v, %v", info, err)
+	}
+	if err := c.Connect(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Read(context.Background(), []Point{{Address: "V520", Type: "LREAL", Count: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	s := c.Snapshot()
+	wantHandshake := []byte{0x03, 0, 0, 0x16, 0x11, 0xe0, 0, 0, 0, 1, 0, 0xc1, 2, 0x10, 0, 0xc2, 2, 0x03, 0, 0xc0, 1, 0x0a}
+	if len(s.ConnectionPackets) == 0 || !bytes.Equal(s.ConnectionPackets[0].Raw, wantHandshake) {
+		t.Fatalf("unexpected SMART handshake: %+v", s.ConnectionPackets)
+	}
+	if len(s.Results) != 1 || s.Results[0].Quality != "GOOD" ||
+		s.Results[0].Address.DBNumber != 1 || s.Results[0].Address.ByteOffset != 520 ||
+		s.Results[0].Address.Original != "V520" || s.Results[0].Value.Real != expected {
+		t.Fatalf("read = %+v", s.Results)
+	}
+	cfg.LocalTSAP, cfg.RemoteTSAP, cfg.VDB, cfg.VOffset = "0x1111", "0x2222", 2, 8
+	p, opts, err := cfg.validate()
+	if err != nil || opts.LocalTSAP != 0x1111 || opts.RemoteTSAP != 0x2222 {
+		t.Fatalf("TSAP override = %+v, %v", opts, err)
+	}
+	got, err := profile.ResolveAddress(p, "V520", "LREAL", 1)
+	if err != nil || got.DBNumber != 2 || got.ByteOffset != 528 {
+		t.Fatalf("mapping override = %+v, %v", got, err)
 	}
 }
 

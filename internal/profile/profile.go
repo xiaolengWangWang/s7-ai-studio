@@ -19,8 +19,32 @@ type Profile struct {
 	Routes     []string
 	Rack, Slot int
 	NeedsTSAP  bool
+	DirectTSAP *TSAPPair
 	VMapping   *Mapping
 	Verified   bool
+}
+
+type TSAPPair struct{ Local, Remote uint16 }
+
+// ParseTSAP accepts a numeric TSAP or two hexadecimal bytes separated by a dot.
+func ParseTSAP(text string) (*uint16, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, nil
+	}
+	number, base := text, 0
+	if high, low, dotted := strings.Cut(text, "."); dotted {
+		if len(high) != 2 || len(low) != 2 {
+			return nil, fmt.Errorf("TSAP 格式无效：%q，示例 0x0300 或 03.00", text)
+		}
+		number, base = high+low, 16
+	}
+	value, err := strconv.ParseUint(number, base, 16)
+	if err != nil {
+		return nil, fmt.Errorf("TSAP 格式无效：%q，示例 0x0300 或 03.00", text)
+	}
+	tsap := uint16(value)
+	return &tsap, nil
 }
 
 func Lookup(family string) (Profile, error) {
@@ -34,7 +58,9 @@ func Lookup(family string) (Profile, error) {
 	case "s7-200", "s7-200-cn":
 		p.Routes = append(p.Routes, "ppi")
 		p.NeedsTSAP = true
-	case "s7-200-smart", "s7-200-smart-g2", "s7-400", "et-200s", "et-200x", "winac", "siplus", "logo", "generic-s7-tcp":
+	case "s7-200-smart":
+		p.DirectTSAP = &TSAPPair{Local: 0x1000, Remote: 0x0300}
+	case "s7-200-smart-g2", "s7-400", "et-200s", "et-200x", "winac", "siplus", "logo", "generic-s7-tcp":
 		p.NeedsTSAP = true
 	case "s5":
 		p.Routes = []string{"s5", "gateway"}
@@ -48,19 +74,33 @@ func Lookup(family string) (Profile, error) {
 	return p, nil
 }
 
+// DefaultVMapping applies only to the known direct connection parameters.
+func (p Profile) DefaultVMapping(local, remote uint16) *Mapping {
+	if p.DirectTSAP != nil && *p.DirectTSAP == (TSAPPair{Local: local, Remote: remote}) {
+		return &Mapping{DB: 1}
+	}
+	return nil
+}
+
 func ConnectionTSAP(p Profile, rack, slot int, local, remote *uint16) (uint16, uint16, error) {
 	if !slices.Contains(p.Routes, "s7-tcp") {
 		return 0, 0, fmt.Errorf("%s has no direct S7 TCP route", p.Family)
 	}
 	l := uint16(0x100)
+	if p.DirectTSAP != nil {
+		l = p.DirectTSAP.Local
+	}
 	if local != nil {
 		l = *local
 	}
 	if remote != nil {
 		return l, *remote, nil
 	}
+	if p.DirectTSAP != nil {
+		return l, p.DirectTSAP.Remote, nil
+	}
 	if p.NeedsTSAP {
-		return 0, 0, fmt.Errorf("%s requires an explicit remote TSAP from the PLC or gateway configuration", p.Family)
+		return 0, 0, fmt.Errorf("%s 需要填写 PLC 或网关配置中的 Remote TSAP", p.Family)
 	}
 	if rack < 0 || rack > 7 || slot < 0 || slot > 31 {
 		return 0, 0, fmt.Errorf("rack must be 0..7 and slot 0..31")

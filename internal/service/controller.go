@@ -12,7 +12,6 @@ import (
 	"s7-ai-studio/internal/s7"
 	"s7-ai-studio/internal/simulator"
 	"sync"
-	"time"
 )
 
 type Options struct {
@@ -23,6 +22,7 @@ type Snapshot struct {
 	Revision, Generation                                                           uint64
 	State, Target, Family, DemoTarget, LastError, RecordDir, RecordError, Readback string
 	Polling                                                                        bool
+	PollingTiming                                                                  PollingTiming
 	ReadingEach                                                                    bool
 	ReadCompleted, ReadTotal                                                       int
 	Results                                                                        []device.ReadResult
@@ -34,16 +34,19 @@ type Snapshot struct {
 	Dropped                                                                        int64
 }
 type session struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	d         device.Driver
-	gate      chan struct{}
-	wg        sync.WaitGroup
-	end       sync.Once
-	id        int64
-	cfg       Config
-	p         profile.Profile
-	readFault device.Event
+	ctx           context.Context
+	cancel        context.CancelFunc
+	d             device.Driver
+	gate          chan struct{}
+	wg            sync.WaitGroup
+	end           sync.Once
+	id            int64
+	cfg           Config
+	p             profile.Profile
+	readFault     device.Event
+	lastRead      device.Event
+	lastWrite     device.Event
+	pollTimingSeq uint64
 }
 type Controller struct {
 	mu          sync.Mutex
@@ -61,6 +64,7 @@ type Controller struct {
 	demoDone    chan struct{}
 	logID       uint64
 	pollFailure string
+	pollSamples []pollTimingSample
 }
 
 func New(o Options) *Controller {
@@ -240,11 +244,15 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 	c.snap.ReadCompleted, c.snap.ReadTotal = 0, 0
 	c.snap.WriteResult = nil
 	c.snap.Readback = ""
+	c.snap.PollingTiming = PollingTiming{}
+	c.pollSamples = nil
 	connection := connectionInfo(cfg, p, o)
-	c.logLocked(LogInfo, LogConnection, fmt.Sprintf("正在连接 %s · %s · %s", cfg.Target, p.Family, connection.endpoint()), "", device.Event{})
+	c.logLocked(LogInfo, LogConnection, fmt.Sprintf("正在连接 %s · %s · %s · 超时 %s",
+		cfg.Target, p.Family, connection.endpoint(), cfg.Timeout), "CONNECT_CONFIG", device.Event{})
 	c.mu.Unlock()
 	c.finishSession(old)
 	var connectionStage string // guarded by c.mu
+	var handshakeResponse device.Event
 	o.Observer = device.ObserverFunc(func(event device.Event) {
 		event.Family = p.Family
 		if c.rec != nil && s.id != 0 {
@@ -265,7 +273,17 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 			c.snap.ConnectionPackets = appendRecentPacket(c.snap.ConnectionPackets, packet, 64)
 		}
 		if event.Dir == device.DirRX {
+			if event.Operation == "READ" && s.pollTimingSeq != 0 && s.pollTimingSeq == c.pollSeq && c.snap.Polling {
+				c.addPollTimingLocked(event)
+			}
+			switch event.Operation {
+			case "READ":
+				s.lastRead = packet
+			case "WRITE":
+				s.lastWrite = packet
+			}
 			if stage := handshakeStage(event.Operation); stage != "" {
+				handshakeResponse = packet
 				status := "成功"
 				if event.Status != device.StatusSuccess {
 					status = fmt.Sprintf("失败（%s）", event.Status)
@@ -277,7 +295,9 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 				if event.Status != device.StatusSuccess {
 					level = LogWarning
 				}
-				c.logLocked(level, LogConnection, fmt.Sprintf("%s %s · 请求 #%d · RX %d 字节 · %s", stage, status, event.RequestID, len(event.Raw), event.RTT.Round(time.Microsecond)), "", event)
+				c.logLocked(level, LogConnection, fmt.Sprintf("%s %s · RX %d 字节", stage, status, len(event.Raw)), "", event)
+			} else if event.Operation == "CONNECTION_STATUS" && event.Status == device.StatusSuccess {
+				c.logLocked(LogInfo, LogDiagnostic, "连接统计响应", "", packet)
 			} else if event.Status != device.StatusSuccess && event.Status != device.StatusCancelled {
 				category := LogDiagnostic
 				switch event.Operation {
@@ -317,7 +337,10 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 			hint = "S7 PDU 协商未完成。请检查设备的 S7 通信服务和可用连接资源。"
 		}
 		c.snap.LastError = hint + "\n原始错误：" + e.Error()
-		c.logLocked(LogError, LogConnection, c.snap.LastError, recorder.EventConnectFail, device.Event{})
+		if handshakeResponse.Status == device.StatusSuccess {
+			handshakeResponse = device.Event{}
+		}
+		c.logLocked(LogError, LogConnection, c.snap.LastError, recorder.EventConnectFail, handshakeResponse)
 		s.cancel()
 		c.mu.Unlock()
 		c.end(s)

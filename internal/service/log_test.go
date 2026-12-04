@@ -45,8 +45,72 @@ func TestLogSnapshotAndArchive(t *testing.T) {
 	for _, event := range events {
 		kinds[event.Kind] = true
 	}
-	if !kinds[recorder.EventConnect] || !kinds["SESSION_END"] {
+	if !kinds[recorder.EventConnect] || !kinds["CONNECT_CONFIG"] || !kinds["SESSION_END"] {
 		t.Fatalf("events: %+v", events)
+	}
+}
+
+func TestReadAndWriteLogsLinkTheirResponseTimes(t *testing.T) {
+	c := newController(t, Options{})
+	_, target := peer(t, simulator.Fault{})
+	connect(t, c, target)
+	if err := c.Read(context.Background(), []Point{point}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Write(context.Background(), WriteRequest{Point: point, Value: "123", Generation: c.Snapshot().Generation}, true); err != nil {
+		t.Fatal(err)
+	}
+	s := c.Snapshot()
+	matched := make(map[string]uint64)
+	for _, log := range s.Logs {
+		if log.Category != LogRead && log.Category != LogWrite {
+			continue
+		}
+		for _, packet := range s.Packets {
+			if packet.Dir != device.DirRX || packet.ConnectionID != log.ConnectionID || packet.RequestID != log.RequestID {
+				continue
+			}
+			key, operation := "read", "READ"
+			if log.Category == LogWrite {
+				if strings.HasPrefix(log.Message, "写入后读回 ") {
+					key = "readback"
+				} else {
+					key, operation = "write", "WRITE"
+				}
+			}
+			if packet.Operation != operation {
+				t.Fatalf("log linked to wrong packet: %s → %s", log.Category, packet.Operation)
+			}
+			if strings.HasPrefix(log.PacketTiming, "响应时间 ") && log.PacketTiming == packetTiming(packet) {
+				matched[key] = packet.RequestID
+			}
+		}
+	}
+	if matched["read"] == 0 || matched["read"] >= matched["write"] || matched["write"] >= matched["readback"] {
+		t.Fatalf("could not find timed read/write/readback entries: %+v", s.Logs)
+	}
+	c.mu.Lock()
+	id := c.s.id
+	c.mu.Unlock()
+	events, err := c.rec.Events(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived := make(map[string]bool)
+	for _, event := range events {
+		switch event.Kind {
+		case "CONNECT_CONFIG":
+			archived[event.Kind] = strings.Contains(event.Detail, target) && strings.Contains(event.Detail, "0x0100 → 0x0102")
+		case "WRITE", "WRITE_READBACK":
+			archived[event.Kind] = len(event.RX) > 0 && strings.Contains(event.Analysis, "响应时间 ")
+		}
+	}
+	if !archived["CONNECT_CONFIG"] || !archived["WRITE"] || !archived["WRITE_READBACK"] {
+		t.Fatalf("expected connection and timed write archives: %+v", events)
+	}
+	timeout := device.Event{Dir: device.DirRX, Status: device.StatusTimeout, RTT: 250*time.Millisecond + 123*time.Microsecond}
+	if got := packetTiming(timeout); got != "等待超时 250.123 ms" {
+		t.Fatalf("timeout label = %q", got)
 	}
 }
 
@@ -127,7 +191,8 @@ func TestPollingLogsOneWarningWithResponseForRepeatedPointError(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, event := range events {
-		if event.Kind == recorder.EventReadFail && len(event.RX) > 0 && strings.Contains(event.Analysis, warnings[0].ConnectionID) {
+		if event.Kind == recorder.EventReadFail && len(event.RX) > 0 && strings.Contains(event.Analysis, warnings[0].ConnectionID) &&
+			strings.HasPrefix(warnings[0].PacketTiming, "响应时间 ") && strings.Contains(event.Analysis, warnings[0].PacketTiming) {
 			return
 		}
 	}

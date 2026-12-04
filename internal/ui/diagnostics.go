@@ -278,6 +278,9 @@ func packetText(e device.Event) string {
 				fmt.Fprintf(&out, "  值：%s", device.FormatValue(r.Value))
 			}
 			out.WriteByte('\n')
+			if e.Operation == "READ" && e.Dir == device.DirRX && r.Error == "" && r.Quality == "GOOD" {
+				writeReadInterpretations(&out, target, r.Value.Raw)
+			}
 		}
 	}
 	fmt.Fprintf(&out, "\n真实报文字节（%d bytes）\n%s", len(raw), hex.Dump(raw))

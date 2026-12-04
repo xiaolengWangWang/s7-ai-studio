@@ -43,6 +43,15 @@ func (cfg Config) CheckConnectionConfig() (ConnectionInfo, error) {
 	}
 	return connectionInfo(cfg, p, opts), nil
 }
+
+// CheckPointAddresses validates the selected points against the configured profile.
+func (cfg Config) CheckPointAddresses(points []Point) ([]device.Address, error) {
+	p, _, err := cfg.validate()
+	if err != nil {
+		return nil, err
+	}
+	return resolve(p, points)
+}
 func (cfg Config) validate() (profile.Profile, s7.Options, error) {
 	p, e := profile.Lookup(cfg.Family)
 	o := s7.DefaultOptions()
@@ -70,19 +79,11 @@ func (cfg Config) validate() (profile.Profile, s7.Options, error) {
 	if rack < 0 || rack > 7 || slot < 0 || slot > 31 {
 		return p, o, fmt.Errorf("rack 须为 0..7，slot 须为 0..31")
 	}
-	parse := func(text string) (*uint16, error) {
-		if strings.TrimSpace(text) == "" {
-			return nil, nil
-		}
-		n, e := strconv.ParseUint(strings.TrimSpace(text), 0, 16)
-		v := uint16(n)
-		return &v, e
-	}
-	l, e := parse(cfg.LocalTSAP)
+	l, e := profile.ParseTSAP(cfg.LocalTSAP)
 	if e != nil {
 		return p, o, fmt.Errorf("local TSAP: %w", e)
 	}
-	r, e := parse(cfg.RemoteTSAP)
+	r, e := profile.ParseTSAP(cfg.RemoteTSAP)
 	if e != nil {
 		return p, o, fmt.Errorf("remote TSAP: %w", e)
 	}
@@ -97,6 +98,8 @@ func (cfg Config) validate() (profile.Profile, s7.Options, error) {
 	}
 	if cfg.VDB > 0 {
 		p.VMapping = &profile.Mapping{DB: uint16(cfg.VDB), BaseOffset: cfg.VOffset}
+	} else {
+		p.VMapping = p.DefaultVMapping(o.LocalTSAP, o.RemoteTSAP)
 	}
 	return p, o, nil
 }

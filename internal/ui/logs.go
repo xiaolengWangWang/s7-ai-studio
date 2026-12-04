@@ -52,7 +52,11 @@ func newLogView(d *Desktop) *logView {
 		case service.LogError:
 			importance = widget.DangerImportance
 		}
-		setText(obj.(*widget.Label), fmt.Sprintf("%s  %s  %s  %s", e.Time.Local().Format("15:04:05.000"), e.Level, logCategoryName(e.Category), strings.ReplaceAll(e.Message, "\n", " ")), importance)
+		text := fmt.Sprintf("%s  %s  %s", e.Time.Local().Format("15:04:05.000"), e.Level, logCategoryName(e.Category))
+		if e.PacketTiming != "" {
+			text += fmt.Sprintf("  报文 #%d · %s", e.RequestID, e.PacketTiming)
+		}
+		setText(obj.(*widget.Label), text+"  "+strings.ReplaceAll(e.Message, "\n", " "), importance)
 	})
 	l.list.OnSelected = func(id widget.ListItemID) {
 		if id < 0 || id >= len(l.shown) {
@@ -190,6 +194,9 @@ func formatLogEntry(e service.LogEntry) string {
 	}
 	if e.RequestID != 0 {
 		text += fmt.Sprintf("请求 ID：%d\n", e.RequestID)
+	}
+	if e.PacketTiming != "" {
+		text += e.PacketTiming + "\n"
 	}
 	return text + "\n" + e.Message
 }
