@@ -178,11 +178,11 @@ func decodeRead(b []byte, addresses []device.Address) ([]device.ReadResult, erro
 		if bytes > len(p.data)-offset {
 			return nil, fmt.Errorf("%s（当前类型 %s）：响应数据不完整，声明 %d 字节，实际剩余 %d 字节", readAddressText(a), a.Type, bytes, len(p.data)-offset)
 		}
+		// A complete, correctly framed item can be skipped even when the
+		// configured size differs. Preserve the rest of the batch.
 		if bytes != a.ByteLength() {
-			return nil, fmt.Errorf("%s（当前类型 %s）：预期 %d 字节，收到 %d 字节；请核对数据类型和读取数量", readAddressText(a), a.Type, a.ByteLength(), bytes)
-		}
-		v, err := device.DecodeValue(a, p.data[offset:offset+bytes])
-		if err != nil {
+			r[i].Error = fmt.Sprintf("%s（当前类型 %s）：预期 %d 字节，收到 %d 字节；请核对数据类型和读取数量", readAddressText(a), a.Type, a.ByteLength(), bytes)
+		} else if v, err := device.DecodeValue(a, p.data[offset:offset+bytes]); err != nil {
 			r[i].Error = fmt.Sprintf("%s（当前类型 %s）解码失败，请核对数据类型及存储格式：%v", readAddressText(a), a.Type, err)
 		} else {
 			r[i].Quality = "GOOD"

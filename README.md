@@ -1,8 +1,12 @@
 # S7 AI Studio
 
-为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.3.2` 包含 **Windows x64 单工作区 GUI 正式版**、命令行和合成模拟器。
+为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.3.3` 包含 **Windows x64 单工作区 GUI 正式版**、命令行和合成模拟器。
 
 当前入口为 `s7-ai`、`s7-cli` 和 `s7-sim`。Web、AI 工具集、OPC UA、PPI、S5 和其他平台安装包属于后续阶段；选择型号档案不代表实机认证。
+
+## v1.3.3
+
+修复完整 S7 响应中单点长度不匹配导致整批失败的问题；在会话锁内计算 PDU 分批；改进取消回调、发布前置校验、CI 产物管理和更新清理日志。保留双 SQLite 驱动并测试相同契约。
 
 ## v1.3.2
 
@@ -31,7 +35,7 @@
 本机构建（需要 Go 和 Windows x64 MinGW）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.3.2 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
+powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.3.3 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
 ```
 
 产物位于 `dist/windows-gui/`，包括绿色 ZIP、SHA-256 校验和与构建清单。

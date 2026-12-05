@@ -90,43 +90,44 @@ func installZip(pkg, dir string) (string, error) {
 
 	type moved struct{ target, old string }
 	var done []moved
-	rollback := func() {
+	rollback := func(cause error) error {
 		for i := len(done) - 1; i >= 0; i-- {
 			m := done[i]
+			if err := os.Remove(m.target); err != nil && !os.IsNotExist(err) {
+				cause = errors.Join(cause, fmt.Errorf("回滚删除 %s：%w", m.target, err))
+				continue
+			}
 			if m.old != "" {
-				os.Remove(m.target)
-				os.Rename(m.old, m.target)
-			} else {
-				os.Remove(m.target)
+				if err := os.Rename(m.old, m.target); err != nil {
+					cause = errors.Join(cause, fmt.Errorf("回滚恢复 %s（备份保留在 %s）：%w", m.target, m.old, err))
+				}
 			}
 		}
+		return cause
 	}
 	for _, rel := range files {
 		target := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			rollback()
-			return "", err
+			return "", rollback(err)
 		}
 		m := moved{target: target}
 		if info, err := os.Lstat(target); err == nil {
 			if !info.Mode().IsRegular() {
-				rollback()
-				return "", fmt.Errorf("安装目标不是普通文件：%s", rel)
+				return "", rollback(fmt.Errorf("安装目标不是普通文件：%s", rel))
 			}
 			m.old = target + oldSuffix
-			os.Remove(m.old) // 上次更新留下、还没删掉的
+			if err := os.Remove(m.old); err != nil && !os.IsNotExist(err) {
+				return "", rollback(fmt.Errorf("无法清理旧备份 %s：%w", m.old, err))
+			}
 			if err := os.Rename(target, m.old); err != nil {
-				rollback()
-				return "", fmt.Errorf("不能替换 %s（%w），请关掉占用它的程序后再试，或手动下载", rel, err)
+				return "", rollback(fmt.Errorf("不能替换 %s（%w），请关掉占用它的程序后再试，或手动下载", rel, err))
 			}
 		} else if !os.IsNotExist(err) {
-			rollback()
-			return "", err
+			return "", rollback(err)
 		}
 		done = append(done, m)
 		if err := os.Rename(filepath.Join(stage, rel), target); err != nil {
-			rollback()
-			return "", fmt.Errorf("不能写入 %s：%w", rel, err)
+			return "", rollback(fmt.Errorf("不能写入 %s：%w", rel, err))
 		}
 	}
 	return filepath.Join(dir, mainExe), nil
@@ -153,11 +154,26 @@ func extract(f *zip.File, dst string) error {
 }
 
 // cleanupDir only removes backups of files shipped in the Windows package.
-func cleanupDir(dir string) {
-	os.RemoveAll(filepath.Join(dir, stageDir))
+func cleanupDir(dir string) error {
+	errs := os.RemoveAll(filepath.Join(dir, stageDir))
 	for _, name := range []string{mainExe, "README.txt", "VERSION.txt"} {
-		os.Remove(filepath.Join(dir, name+oldSuffix))
+		target := filepath.Join(dir, name)
+		backup := target + oldSuffix
+		if _, err := os.Lstat(backup); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		if info, err := os.Lstat(target); err != nil || !info.Mode().IsRegular() {
+			errs = errors.Join(errs, fmt.Errorf("保留备份 %s：目标文件缺失或异常", backup))
+			continue
+		}
+		if err := os.Remove(backup); err != nil && !os.IsNotExist(err) {
+			errs = errors.Join(errs, fmt.Errorf("清理备份 %s：%w", backup, err))
+		}
 	}
+	return errs
 }
 
 // Restart 启动新安装的程序。调用方随后退出当前进程。

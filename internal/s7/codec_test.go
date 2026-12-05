@@ -57,12 +57,27 @@ func TestReadTypeRejectionsIdentifyTypeWithoutLosingOtherPoints(t *testing.T) {
 			t.Fatalf("code %02x: %+v, %v", code, points, err)
 		}
 	}
-	shortPDU := fromHex("3203000000010002000600000401ff0400100000")
-	_, err = decodeRead(shortPDU, []device.Address{a})
-	if err == nil || !strings.Contains(err.Error(), "DB1.R508（当前类型 REAL）：预期 4 字节，收到 2 字节") {
-		t.Fatalf("length error = %v", err)
+}
+
+func TestReadPointSizeMismatchPreservesOtherPoints(t *testing.T) {
+	a, err := device.ParseAddress("DB1.R508", "REAL", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both responses are complete. The first uses a byte length that differs
+	// from the configured REAL; its odd payload still has normal item padding.
+	pdu := fromHex("3203000000010002000e00000402ff0400080000ff04002042aa8000")
+	points, err := decodeRead(pdu, []device.Address{a, a})
+	if err != nil || len(points) != 2 {
+		t.Fatalf("decodeRead returned %+v, %v", points, err)
+	}
+	if points[0].Quality != "BAD" ||
+		!strings.Contains(points[0].Error, "DB1.R508（当前类型 REAL）：预期 4 字节，收到 1 字节") ||
+		points[1].Quality != "GOOD" || points[1].Value.Real != 85.25 {
+		t.Fatalf("decodeRead returned %+v", points)
 	}
 }
+
 func TestPDUReferenceAndLengthValidation(t *testing.T) {
 	good := fromHex("320300000001000800000000f0000001000101e0")
 	if _, e := parsePDU(good, 1); e != nil {

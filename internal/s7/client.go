@@ -28,6 +28,7 @@ func DefaultOptions() Options {
 type Client struct {
 	conn               net.Conn
 	opts               Options
+	// Negotiated before Dial returns; immutable for the lifetime of this session.
 	pduLength, maxTPKT int
 	gate               chan struct{}
 	closed             chan struct{}
@@ -220,8 +221,12 @@ func (c *Client) exchange(ctx context.Context, payload []byte, operation string,
 	if e := c.conn.SetDeadline(deadline); e != nil {
 		return nil, e
 	}
-	stop := context.AfterFunc(ctx, func() { c.conn.SetDeadline(time.Now()) })
-	defer stop()
+	// A cancellation callback must finish before another request can set a deadline.
+	cancelled := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(cancelled)
+		_ = c.conn.SetDeadline(time.Now())
+	})
 	c.requestID++
 	tx := device.Event{Time: start.UTC(), RequestID: c.requestID, ConnectionID: c.connectionID, Protocol: device.ProtocolS7TCP, Dir: device.DirTX, Operation: operation, Targets: targets, Status: device.StatusSent, Raw: wireBytes(payload)}
 	*events = append(*events, tx.Clone())
@@ -230,7 +235,9 @@ func (c *Client) exchange(ctx context.Context, payload []byte, operation string,
 	if err == nil {
 		raw, receivedWire, err = readTPKT(c.conn, c.maxTPKT)
 	}
-	stop()
+	if !stop() {
+		<-cancelled
+	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}

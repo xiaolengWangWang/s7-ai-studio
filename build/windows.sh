@@ -1,4 +1,5 @@
 #!/bin/sh
+# 仅本地开发交叉编译；不作为正式发版产物。正式发布使用 test.yml + build/windows.ps1。
 # 在 macOS / Linux 上交叉编译 Windows x64 绿色版：zip 解压即用，不用安装。
 # 需要 mingw-w64（brew install mingw-w64），界面（OpenGL）和报文记录（SQLite）都要 cgo。
 # 用法：build/windows.sh（版本号取自 cmd/s7-ai/main.go，也可用 VERSION=x.y.z 指定）

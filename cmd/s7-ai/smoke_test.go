@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"image"
+	"image/color"
 	"os"
 	"path/filepath"
 	"s7-ai-studio/internal/service"
@@ -33,5 +34,19 @@ func TestNativeSmokeUsesOwnedDemoAndDrainsRecords(t *testing.T) {
 	}
 	if _, e = os.Stat(filepath.Join(dir, "native-gui.png")); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestSmokeImageRejectsBlankAndTinyCapture(t *testing.T) {
+	if usableSmokeImage(nil) || usableSmokeImage(image.NewRGBA(image.Rect(0, 0, 4, 4))) {
+		t.Fatal("missing or tiny image accepted")
+	}
+	im := image.NewRGBA(image.Rect(0, 0, 128, 128))
+	if usableSmokeImage(im) {
+		t.Fatal("blank image accepted")
+	}
+	im.Set(64, 64, color.White)
+	if !usableSmokeImage(im) {
+		t.Fatal("nonblank image rejected")
 	}
 }

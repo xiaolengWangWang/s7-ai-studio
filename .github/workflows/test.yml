@@ -7,6 +7,13 @@ on:
     branches: ['**']
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     strategy:
@@ -24,6 +31,11 @@ jobs:
         # 软件渲染也需要中文字体，避免缺字时反复查找字体拖慢 race 测试。
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev fonts-noto-cjk
       - run: go vet -tags ci ./...
+      - name: 验证 CGO SQLite 驱动契约
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '1'
+        run: go test -count=1 ./internal/recorder
       - name: 测试纯 Go 通讯和 SQLite 驱动
         if: runner.os == 'Linux'
         env:
@@ -45,6 +57,7 @@ jobs:
           name: windows-snapshots
           path: ${{ runner.temp }}/snapshots
           if-no-files-found: ignore
+          retention-days: 7
       - name: 构建 Windows x64 GUI 绿色包
         if: runner.os == 'Windows'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1
