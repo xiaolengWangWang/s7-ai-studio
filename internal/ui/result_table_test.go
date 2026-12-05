@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	desktopdriver "fyne.io/fyne/v2/driver/desktop"
 )
 
 func TestPointClickTrackerRecognizesSamePositionDoubleClick(t *testing.T) {
@@ -72,5 +73,52 @@ func TestDoubleClickRejectsStaleFilteredSnapshotIndex(t *testing.T) {
 		if got, ok := resultIndexForVisibleRow(visibleRow, []int{4, 1, 8}, 5); ok {
 			t.Errorf("visible row %d unexpectedly mapped to snapshot row %d", visibleRow, got)
 		}
+	}
+}
+
+func TestResultTableDoubleClickReportsSelectedVisibleRow(t *testing.T) {
+	table := newResultTable(nil, nil, nil)
+	selected := -1
+	table.onDoubleClick = func(row int) { selected = row }
+	event := &desktopdriver.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: fyne.NewPos(18, 24)},
+		Button:     desktopdriver.MouseButtonPrimary,
+	}
+
+	table.MouseDown(event)
+	table.selectRow(3) // The first tap's OnSelected callback records its visible row.
+	table.MouseDown(event)
+
+	if selected != 3 {
+		t.Fatalf("double-click selected row %d, want visible row 3", selected)
+	}
+}
+
+func TestResultTableIgnoresHeaderAndBlankAreaDoubleClick(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		position fyne.Position
+	}{
+		{name: "header", position: fyne.NewPos(18, 4)},
+		{name: "blank area", position: fyne.NewPos(18, 300)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := newResultTable(nil, nil, nil)
+			opened := false
+			table.onDoubleClick = func(int) { opened = true }
+			event := &desktopdriver.MouseEvent{
+				PointEvent: fyne.PointEvent{Position: tc.position},
+				Button:     desktopdriver.MouseButtonPrimary,
+			}
+
+			// Neither location selects a data row, so the second mouse-down
+			// must not reuse a previous row or open the point-control window.
+			table.MouseDown(event)
+			table.MouseDown(event)
+
+			if opened {
+				t.Fatalf("%s double-click opened a point", tc.name)
+			}
+		})
 	}
 }
