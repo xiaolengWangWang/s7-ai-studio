@@ -91,7 +91,7 @@ type item struct {
 // ErrClosed indicates a synchronous write attempted after recording stopped.
 var ErrClosed = errors.New("报文记录已关闭")
 
-// Recorder 写入是异步的：Record 只把记录放进缓冲，后台每 200 ms 或满 500 条批量写一次事务，
+// Recorder 写入是异步的：Record 只把记录放进缓冲，后台每 150 ms 或满 100 条批量写一次事务，
 // 磁盘再慢也不拖慢通信。缓冲满时丢弃并计数（Dropped）。
 type Recorder struct {
 	db        *sql.DB // single-connection writer pool
@@ -379,7 +379,7 @@ func (r *Recorder) Record(session int64, p device.Event) {
 
 func (r *Recorder) loop() {
 	defer close(r.done)
-	tick := time.NewTicker(200 * time.Millisecond)
+	tick := time.NewTicker(150 * time.Millisecond)
 	defer tick.Stop()
 	var batch []item
 	flush := func() {
@@ -404,7 +404,7 @@ func (r *Recorder) loop() {
 				flush()
 				return
 			}
-			if batch = append(batch, it); len(batch) >= 500 {
+			if batch = append(batch, it); len(batch) >= 100 {
 				flush()
 			}
 		case <-tick.C:
