@@ -192,7 +192,7 @@ func(d *Desktop) showTrendBuffer(t *trendBuffer,live bool,source string){
 		i:=anchor.SelectedIndex();if i<0||i>=len(t.order){return}
 		compatible:=trendCompatible(t,t.order[i]);options:=make([]string,0,len(compatible));labels=make(map[string]device.Address,len(compatible))
 		for _,a:=range compatible{for _,label:=range allChoices{if addressByLabel[label]==a{options=append(options,label);labels[label]=a;break}}}
-		checks.SetOptions(options);if len(options)>0{checks.SetSelected([]string{options[0]})};refresh()
+		checks.Options=options;checks.Refresh();if len(options)>0{checks.SetSelected([]string{options[0]})};refresh()
 	}
 	anchor.OnChanged=func(string){updateCompatible()}
 	checks.OnChanged=func([]string){refresh()}

@@ -46,6 +46,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 			return func() {archived = result;options := make([]string, len(result));for i, s := range result {options[i] = fmt.Sprintf("%s · %s · #%d", s.Start.Local().Format("01-02 15:04:05"), s.Target, s.ID)};sessions.SetOptions(options);status.SetText(fmt.Sprintf("显示 %d 个会话，最多 %d 个。", len(result), historySessionLimit))}, err
 		})
 	}
+	files.OnChanged = loadSessions
 	showEvents = widget.NewButton("会话日志", func() {
 		index := sessions.SelectedIndex();if index < 0 || index >= len(archived) {return}
 		file, s := paths[files.Selected], archived[index]
