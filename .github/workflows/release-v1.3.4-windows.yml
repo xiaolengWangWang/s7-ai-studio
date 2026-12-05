@@ -1,0 +1,191 @@
+name: Publish verified v1.3.4 Windows Release
+on:
+  push:
+    branches: ['release/v1.3.4-windows']
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency:
+  group: publish-v1.3.4
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      VERSION: '1.3.4'
+      PR: '3'
+      EXPECTED_HEAD: 'c4dcb7b9ff4b12b7b32aeddbc695df5bd7a8819f'
+      EXPECTED_BASE: '46f567e2b10eac4010b4c773b52c674855d4f399'
+      BRANCH_RUN: '47478849435'
+      PR_RUN: '47478855069'
+    steps:
+      - name: Require successful branch and pull request CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$REPO/releases/latest" --jq '.tag_name')" = "v1.3.3"
+          for run in "$BRANCH_RUN" "$PR_RUN"; do
+            gh api "repos/$REPO/actions/runs/$run" > "/tmp/ci-$run.json"
+            jq -e --arg sha "$EXPECTED_HEAD" '.name == "test" and .head_sha == $sha' "/tmp/ci-$run.json"
+          done
+          jq -e '.event == "push" and .head_branch == "fix/v1.3.4-gui"' "/tmp/ci-$BRANCH_RUN.json"
+          jq -e '.event == "pull_request"' "/tmp/ci-$PR_RUN.json"
+          for attempt in $(seq 1 100); do
+            ready=1
+            for run in "$BRANCH_RUN" "$PR_RUN"; do
+              gh api "repos/$REPO/actions/runs/$run" > "/tmp/ci-$run.json"
+              jq -e --arg sha "$EXPECTED_HEAD" '.head_sha == $sha and .name == "test"' "/tmp/ci-$run.json"
+              if jq -e '.status == "completed"' "/tmp/ci-$run.json" >/dev/null; then
+                jq -e '.conclusion == "success"' "/tmp/ci-$run.json"
+              else
+                ready=0
+              fi
+            done
+            if [ "$ready" = 1 ]; then break; fi
+            if [ "$attempt" = 100 ]; then echo "Premerge CI timed out" >&2; exit 1; fi
+            sleep 20
+          done
+      - name: Merge only the exact reviewed pull request
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/pulls/$PR" > /tmp/pr.json
+          jq -e --arg head "$EXPECTED_HEAD" '.head.sha == $head and .head.ref == "fix/v1.3.4-gui" and .base.ref == "main"' /tmp/pr.json
+          if jq -e '.merged == true' /tmp/pr.json >/dev/null; then
+            commit="$(jq -r '.merge_commit_sha' /tmp/pr.json)"
+          else
+            jq -e --arg base "$EXPECTED_BASE" '.state == "open" and .draft == false and .base.sha == $base and .mergeable == true' /tmp/pr.json
+            test "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" = "$EXPECTED_BASE"
+            gh api --method PUT "repos/$REPO/pulls/$PR/merge" -f sha="$EXPECTED_HEAD" -f merge_method=merge -f commit_title="Merge v1.3.4 GUI and control improvements" > /tmp/merge.json
+            jq -e '.merged == true' /tmp/merge.json
+            commit="$(jq -r '.sha' /tmp/merge.json)"
+          fi
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" = "$commit"
+          gh api "repos/$REPO/git/commits/$commit" | jq -e --arg base "$EXPECTED_BASE" --arg head "$EXPECTED_HEAD" '([.parents[].sha] == [$base,$head])'
+          printf 'RELEASE_COMMIT=%s\n' "$commit" >> "$GITHUB_ENV"
+      - name: Dispatch and verify main CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GITHUB_TOKEN merges do not trigger normal push workflows.
+          # workflow_dispatch is explicitly supported by test.yml.
+          gh workflow run test.yml --repo "$REPO" --ref main
+          run=""
+          for attempt in $(seq 1 120); do
+            test "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" = "$RELEASE_COMMIT"
+            gh api "repos/$REPO/actions/workflows/test.yml/runs?branch=main&head_sha=$RELEASE_COMMIT&per_page=20" > /tmp/main-runs.json
+            run="$(jq -r --arg sha "$RELEASE_COMMIT" '[.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and .name == "test" and (.event == "workflow_dispatch" or .event == "push"))] | sort_by(.id) | last | .id // empty' /tmp/main-runs.json)"
+            if [ -n "$run" ]; then
+              gh api "repos/$REPO/actions/runs/$run" > /tmp/main-ci.json
+              jq -e --arg sha "$RELEASE_COMMIT" '.name == "test" and .head_sha == $sha and .head_branch == "main" and (.event == "workflow_dispatch" or .event == "push")' /tmp/main-ci.json
+              if jq -e '.status == "completed"' /tmp/main-ci.json >/dev/null; then
+                jq -e '.conclusion == "success"' /tmp/main-ci.json
+                break
+              fi
+            fi
+            if [ "$attempt" = 120 ]; then echo "Main CI timed out" >&2; exit 1; fi
+            sleep 20
+          done
+          gh run download "$run" --repo "$REPO" --name windows-gui-package --dir dist/release-ci
+          printf 'TEST_RUN=%s\n' "$run" >> "$GITHUB_ENV"
+      - name: Verify Windows archive, manifest and SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, zipfile
+          root = pathlib.Path('dist/release-ci')
+          v = os.environ['VERSION']
+          sha = os.environ['RELEASE_COMMIT']
+          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', v)
+          name = f'S7AIStudio-{v}-Windows-x64.zip'
+          m = json.loads((root / 'build-manifest.json').read_text(encoding='utf-8-sig'))
+          assert m['version'] == v and m['commit'] == sha and m['dirty'] is False
+          assert m['fileVersion'] == f'{v}.0'
+          assert m['zip'] == name
+          data = (root / name).read_bytes()
+          digest = hashlib.sha256(data).hexdigest()
+          assert m['bytes'] == len(data) and m['sha256'] == digest
+          assert (root / 'SHA256SUMS.txt').read_text().strip() == f'{digest}  {name}'
+          with zipfile.ZipFile(root / name) as z:
+              prefix = f'S7AIStudio-{v}-Windows-x64/'
+              names = [prefix + s for s in ('S7AIStudio.exe', 'README.txt', 'VERSION.txt')]
+              assert sorted(z.namelist()) == sorted(names)
+              assert z.testzip() is None
+              exe = z.read(names[0])
+              assert exe.startswith(b'MZ') and hashlib.sha256(exe).hexdigest() == m['exeSha256']
+              assert z.read(names[2]).decode('utf-8-sig').strip() == v
+              assert v in z.read(names[1]).decode('utf-8-sig')
+          notes = f"""# S7 AI Studio v{v}
+
+          - 柔色浅色、深色和跟随系统主题，低频功能收纳至菜单。
+          - 主工作台保留 PLC 连接、Rack/Slot、读取、轮询和控制参数；默认端口 102。
+          - 优化 CSV/XLSX 打开窗口、大小写后缀筛选及成功导入目录记忆。
+          - 参考 Modbus 的地址下发流程，独立控制地址、类型、数量及目标值；支持从结果选点、BOOL 快捷填值和编码预览。
+          - 写入确认绑定会话和参数，保留读回验证，不自动重发。
+
+          本次发布仅包含 Windows 10/11 x64 标准绿色包。Windows 7 SP1 用户请继续使用 v1.3.1 兼容包；真实 PLC、Windows 7 实机验证尚未完成。
+
+          ## SHA-256
+
+          {digest}  {name}
+          """
+          pathlib.Path('dist/release-notes.md').write_text(notes, encoding='utf-8')
+          pathlib.Path('/tmp/expected-sha256').write_text(digest)
+          PY
+      - name: Create or validate exact release tag and draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          latest="$(gh api "repos/$REPO/releases/latest" --jq '.tag_name')"
+          test "$latest" = "v1.3.3" || test "$latest" = "$tag"
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/tmp/tag.json 2>/tmp/tag-error; then
+            test "$(gh api "repos/$REPO/commits/$tag" --jq '.sha')" = "$RELEASE_COMMIT"
+          elif grep -q '404' /tmp/tag-error; then
+            gh api --method POST "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$RELEASE_COMMIT"
+          else
+            cat /tmp/tag-error >&2
+            exit 1
+          fi
+          gh api "repos/$REPO/releases?per_page=100" | jq --arg tag "$tag" '[.[] | select(.tag_name == $tag)]' >/tmp/matches.json
+          if jq -e 'length == 0' /tmp/matches.json >/dev/null; then
+            gh api --method POST "repos/$REPO/releases" -f tag_name="$tag" -f target_commitish="$RELEASE_COMMIT" -f name="S7 AI Studio $tag" -f body="$(cat dist/release-notes.md)" -F draft=true -F prerelease=false >/tmp/release.json
+          else
+            jq -e 'length == 1' /tmp/matches.json
+            jq '.[0]' /tmp/matches.json >/tmp/release.json
+          fi
+          jq -e --arg tag "$tag" '.tag_name == $tag and .prerelease == false' /tmp/release.json
+          test "$(gh api "repos/$REPO/commits/$tag" --jq '.sha')" = "$RELEASE_COMMIT"
+          jq -r '.id' /tmp/release.json >/tmp/release-id
+      - name: Upload verified asset by release ID and publish official release
+        shell: bash
+        run: |
+          set -euo pipefail
+          id="$(cat /tmp/release-id)"
+          digest="$(cat /tmp/expected-sha256)"
+          name="S7AIStudio-$VERSION-Windows-x64.zip"
+          gh api "repos/$REPO/releases/$id" >/tmp/release.json
+          jq -e --arg tag "v$VERSION" '.tag_name == $tag and .prerelease == false' /tmp/release.json
+          if ! jq -e --arg name "$name" --arg sum "sha256:$digest" '.assets | any(.name == $name and .digest == $sum and .state == "uploaded")' /tmp/release.json >/dev/null; then
+            jq -e --arg name "$name" '.draft == true and (.assets | all(.name != $name))' /tmp/release.json
+            url="$(jq -r '.upload_url | split("{")[0]' /tmp/release.json)"
+            gh api --method POST "$url?name=$name" -H 'Content-Type: application/zip' --input "dist/release-ci/$name" >/dev/null
+          fi
+          gh api "repos/$REPO/releases/$id" >/tmp/verified.json
+          jq -e --arg name "$name" --arg sum "sha256:$digest" '([.assets[] | select(.name == $name and .digest == $sum and .state == "uploaded")] | length == 1)' /tmp/verified.json
+          if jq -e '.draft == true' /tmp/verified.json >/dev/null; then
+            latest="$(gh api "repos/$REPO/releases/latest" --jq '.tag_name')"
+            test "$latest" = "v1.3.3" || test "$latest" = "v$VERSION"
+            test "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" = "$RELEASE_COMMIT"
+            jq -n --rawfile notes dist/release-notes.md '{body:$notes,draft:false,prerelease:false,make_latest:"true"}' >/tmp/publish.json
+            gh api --method PATCH "repos/$REPO/releases/$id" --input /tmp/publish.json >/tmp/published.json
+          fi
+          gh api "repos/$REPO/releases/$id" | jq -e --arg tag "v$VERSION" --arg name "$name" --arg sum "sha256:$digest" '.tag_name == $tag and .draft == false and .prerelease == false and ([.assets[] | select(.name == $name and .digest == $sum and .state == "uploaded")] | length == 1)'
+          test "$(gh api "repos/$REPO/commits/v$VERSION" --jq '.sha')" = "$RELEASE_COMMIT"
+          test "$(gh api "repos/$REPO/releases/latest" --jq '.tag_name')" = "v$VERSION"
