@@ -134,12 +134,23 @@ func aiDiagnosticPath(path string) string {
 }
 
 func (r *Recorder) archiveAndPruneAsync(path string) {
+	r.archiveMu.Lock()
+	defer r.archiveMu.Unlock()
 	if path==""{return}
 	aiErr:=writeAIDiagnostic(path)
 	gzipPath:=path+".gz"
-	if err:=gzipDatabase(path,gzipPath);err!=nil{return}
-	if aiErr==nil { if err:=os.Remove(path);err!=nil{return} }
-	_ = r.pruneArchives()
+	if err:=gzipDatabase(path,gzipPath);err!=nil{r.setArchiveError(err);return}
+	if aiErr==nil {
+		if err:=os.Remove(path);err!=nil{r.setArchiveError(err);return}
+	} else { r.setArchiveError(fmt.Errorf("生成 %s 的 AI 诊断包失败：%w",filepath.Base(path),aiErr)); return }
+	if err:=r.pruneArchives();err!=nil{r.setArchiveError(err);return}
+	r.setArchiveError(nil)
+}
+
+func (r *Recorder) setArchiveError(err error) {
+	r.mu.Lock()
+	r.archiveErr=err
+	r.mu.Unlock()
 }
 
 func (r *Recorder) pruneArchives() error {

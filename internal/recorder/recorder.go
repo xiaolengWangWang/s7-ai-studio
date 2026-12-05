@@ -109,6 +109,9 @@ type Recorder struct {
 	closeOnce sync.Once
 	closeErr  error
 	writeErr  error        // only the writer sets this; Close reads it after done
+	archiveErr error        // background archive failures are surfaced through Health
+	archiveMu sync.Mutex
+	archiveWG sync.WaitGroup
 	Dropped   atomic.Int64 // 缓冲满或写入失败而丢掉的记录数，状态栏会提示
 	running   sync.Map     // 本进程里开始了、还没结束的会话 ID
 }
@@ -492,7 +495,7 @@ func (r *Recorder) insertBatch(batch []item) error {
 func (r *Recorder) Health() (int64, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.Dropped.Load(), r.writeErr
+	return r.Dropped.Load(), errors.Join(r.writeErr, r.archiveErr)
 }
 
 func (r *Recorder) Close() error {
@@ -504,6 +507,7 @@ func (r *Recorder) Close() error {
 		<-r.done
 		r.writeMu.Lock()
 		defer r.writeMu.Unlock()
+		r.archiveWG.Wait()
 		r.dbMu.Lock()
 		defer r.dbMu.Unlock()
 		var closeErrors []error
@@ -512,7 +516,7 @@ func (r *Recorder) Close() error {
 			if _, err := r.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil { closeErrors = append(closeErrors, err) }
 			closeErrors = append(closeErrors, r.db.Close()); r.db = nil
 		}
-		closeErrors = append(closeErrors, r.writeErr)
+		closeErrors = append(closeErrors, r.writeErr, r.archiveErr)
 		r.closeErr = errors.Join(closeErrors...)
 	})
 	return r.closeErr

@@ -199,7 +199,10 @@ func (r *Recorder) rotateLocked() error {
 		if _, err := old.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil { closeErr = errors.Join(closeErr, err) }
 		closeErr = errors.Join(closeErr, old.Close())
 	}
-	if closeErr == nil { go r.archiveAndPruneAsync(oldPath) }
+	if closeErr == nil {
+		r.archiveWG.Add(1)
+		go func() { defer r.archiveWG.Done(); r.archiveAndPruneAsync(oldPath) }()
+	}
 	return closeErr
 }
 
