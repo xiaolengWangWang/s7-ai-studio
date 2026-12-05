@@ -1,8 +1,22 @@
 # S7 AI Studio
 
-为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.4.0` 基于 v1.3.4，提供多设备独立工作区、安全控制验证、实时/历史趋势和本地规则诊断；本次正式安装包为 Windows 10/11 x64 绿色版。
+为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.4.0` 是当前功能基线；`v1.4.1` 正在进行 SQLite 统一改造，尚未正式发布。
 
 当前入口为 `s7-ai`、`s7-cli` 和 `s7-sim`。Web、AI 工具集、OPC UA、PPI、S5 和其他平台安装包属于后续阶段；选择型号档案不代表实机认证。
+
+## v1.4.1（开发中）
+
+本阶段依据《工业调试工具系列 SQLite 统一数据库设计报告 v1.4》，优先统一 S7 记录库的 SQLite 驱动与构建方式。
+
+- **统一纯 Go 驱动：** 使用 `modernc.org/sqlite v1.60.1`，统一注册名为 `sqlite`；移除 `mattn/go-sqlite3` 和 CGO 专用驱动实现，减少 Windows、macOS、Linux 之间的构建差异。
+- **写连接配置：** 通过 DSN 为每个连接配置 WAL、foreign_keys、busy_timeout、synchronous=NORMAL 和 temp_store=MEMORY。
+- **只读连接：** 使用 SQLite `mode=ro` 打开数据库，保留只读访问，同时兼容现有 `VACUUM INTO` 快照流程。
+- **数据兼容：** 当前阶段保留既有 `sessions / packets / events` 表结构、历史记录字段、压缩编码和按日 / 50 MB 编号轮转方式；不要求用户转换已有数据库。
+- **构建验证：** CI 增加无 CGO 的 recorder / 通讯相关测试，并继续验证 Windows、macOS、Linux GUI 与构建流程。
+
+**当前范围说明：** 本次仅完成驱动统一和连接配置，不代表读写双连接池、RWMutex 安全切库、冷热表拆分、FTS5、标准 `.db.gz` 归档或 `.ai.json` 诊断包已经完成。这些能力将分阶段实现并单独验收。v1.4.1 尚处于 PR 验收阶段，不应作为正式 Release 使用。
+
+开发记录见 [v1.4.1 SQLite 统一驱动阶段](docs/releases/v1.4.1.md) 和 [Pull Request #5](https://github.com/xiaolengWangWang/s7-ai-studio/pull/5)。
 
 ## v1.4.0
 
@@ -49,7 +63,7 @@
 本机构建（需要 Go 和 Windows x64 MinGW）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.4.0 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
+powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.4.1 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
 ```
 
 产物位于 `dist/windows-gui/`，包括绿色 ZIP、SHA-256 校验和与构建清单。
