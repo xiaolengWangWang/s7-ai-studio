@@ -135,6 +135,8 @@ func newHitTestResultTable(t *testing.T) *resultTable {
 		func(widget.TableCellID, fyne.CanvasObject) {},
 	)
 	table.ShowHeaderRow = true
+	table.SetRowHeight(-1, 24)
+	table.SetRowHeight(0, 24)
 	table.OnSelected = func(id widget.TableCellID) { table.selectRow(id.Row) }
 	table.OnUnselected = func(widget.TableCellID) { table.clearSelectedRow() }
 	table.Resize(fyne.NewSize(240, 120))
@@ -155,29 +157,27 @@ func tapResultTableAt(table *resultTable, position fyne.Position) {
 func TestResultTableDoesNotOpenWhenSecondClickHitsHeaderOrBlankArea(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		next func(*resultTable) fyne.Position
+		firstY  float32
+		secondY float32
 	}{
 		{
 			name: "header",
-			next: func(table *resultTable) fyne.Position {
-				return fyne.NewPos(10, table.headerSize.Height-1)
-			},
+			firstY: 25, secondY: 23,
 		},
 		{
 			name: "blank area",
-			next: func(table *resultTable) fyne.Position {
-				return fyne.NewPos(10, table.headerSize.Height+table.cellSize.Height+1)
-			},
+			firstY: 47, secondY: 49,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			table := newHitTestResultTable(t)
 			opened := false
 			table.onDoubleClick = func(int) { opened = true }
-			data := fyne.NewPos(10, table.headerSize.Height+table.cellSize.Height-1)
+			first := fyne.NewPos(10, tc.firstY)
+			second := fyne.NewPos(10, tc.secondY)
 
-			tapResultTableAt(table, data)
-			tapResultTableAt(table, tc.next(table))
+			tapResultTableAt(table, first)
+			tapResultTableAt(table, second)
 
 			if opened {
 				t.Fatalf("second click on %s opened the previously selected point", tc.name)
