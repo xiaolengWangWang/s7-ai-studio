@@ -95,3 +95,33 @@ func TestGenericS7TCPRequiresConfiguredTSAP(t *testing.T) {
 		t.Fatalf("remote TSAP = %04x, %v", got, err)
 	}
 }
+
+func TestVAddressRejectsContradictoryWidthAndBit(t *testing.T) {
+	p, _ := Lookup("s7-200-smart")
+	p.VMapping = &Mapping{DB: 1}
+	for _, tc := range []struct {
+		address string
+		kind device.DataType
+	}{
+		{"VW100.0", "BOOL"}, {"VD100.0", "BOOL"}, {"VB100.0", "BOOL"},
+		{"VX100", "BOOL"}, {"V100", "BOOL"}, {"VB100", "LREAL"},
+		{"V100.8", "BOOL"}, {"V100.0", "REAL"},
+	} {
+		if _, err := ResolveAddress(p, tc.address, tc.kind, 1); err == nil {
+			t.Errorf("accepted invalid address %s (%s)", tc.address, tc.kind)
+		}
+	}
+	for _, tc := range []struct {
+		address string
+		kind device.DataType
+		length int
+	}{
+		{"V520", "LREAL", 8}, {"VD508", "REAL", 4}, {"VW100", "INT", 2},
+		{"VB100", "BYTE", 1}, {"V100.0", "BOOL", 1}, {"VX100.7", "BOOL", 1},
+	} {
+		a, err := ResolveAddress(p, tc.address, tc.kind, 1)
+		if err != nil || a.ByteLength() != tc.length {
+			t.Errorf("%s: %+v, %v", tc.address, a, err)
+		}
+	}
+}

@@ -133,11 +133,22 @@ func ResolveAddress(p Profile, text string, kind device.DataType, count int) (de
 		return device.Address{}, fmt.Errorf("mapped offset exceeds S7 address range")
 	}
 	suffix := m[1]
-	if suffix == "" {
-		suffix = "B"
-	}
+	kind = device.DataType(strings.ToUpper(string(kind)))
 	if m[3] != "" {
+		if (suffix != "" && suffix != "X") || kind != "BOOL" {
+			return device.Address{}, fmt.Errorf("V 位地址必须使用 V 或 VX 后缀及 BOOL 类型")
+		}
 		suffix = "X"
+	} else {
+		if suffix == "X" || kind == "BOOL" {
+			return device.Address{}, fmt.Errorf("V 区 BOOL 必须明确位索引")
+		}
+		if suffix == "B" && device.TypeSize(kind) != 1 {
+			return device.Address{}, fmt.Errorf("VB 地址只允许单字节类型")
+		}
+		if suffix == "" {
+			suffix = "B" // Untyped V is a byte offset; preserve V520 + LREAL.
+		}
 	}
 	address := fmt.Sprintf("DB%d.DB%s%d", p.VMapping.DB, suffix, offset)
 	if m[3] != "" {

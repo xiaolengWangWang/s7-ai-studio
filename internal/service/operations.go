@@ -235,6 +235,9 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 		if e != nil {
 			c.snap.LastError = e.Error()
 		}
+		if result.State == "CONFIRMED" && readback != "一致" && c.snap.LastError == "" {
+			c.snap.LastError = "写入已确认，但读回" + readback
+		}
 		writeLevel := LogInfo
 		if writeErr != nil || result.State != "CONFIRMED" {
 			writeLevel = LogWarning
@@ -261,6 +264,11 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 	c.mu.Unlock()
 	if e != nil {
 		c.failure(s, e)
+	}
+	// Keep the protocol acknowledgement separate from verification of the
+	// actual PLC value. Do not retry writes on a mismatch or failed readback.
+	if result.State == "CONFIRMED" && readback != "一致" {
+		return errors.Join(writeErr, e, fmt.Errorf("写入已确认，但读回%s", readback))
 	}
 	return errors.Join(writeErr, e)
 }

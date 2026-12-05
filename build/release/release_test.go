@@ -255,7 +255,7 @@ func TestLoadRejectsBrokenReleaseNotes(t *testing.T) {
 	}
 }
 
-const goodReadme = "\xef\xbb\xbfS7 AI Studio 1.2.3\r\n\r\n日志超过 50 MB 时分卷；关闭窗口隐藏到托盘，采集继续。\r\n\r\n### 1.2.3 修复\r\n\r\n- 修复。\r\n\r\n### 1.2.2 上一版\r\n"
+const goodReadme = "\xef\xbb\xbfS7 AI Studio 1.2.3\r\n\r\n日志超过 50 MB 时分卷；PLC 写入后独立读回。\r\n\r\n### 1.2.3 修复\r\n\r\n- 修复。\r\n\r\n### 1.2.2 上一版\r\n"
 
 func TestHasChangelog(t *testing.T) {
 	for text, want := range map[string]bool{
@@ -283,7 +283,7 @@ func TestCheckReadme(t *testing.T) {
 		"模板没展开":  goodReadme + "{{VERSION}}\r\n",
 		"版本号不对":  strings.ReplaceAll(goodReadme, "1.2.3", "1.2.4"),
 		"没有更新记录": strings.ReplaceAll(goodReadme, "### 1.2.3 修复", "说明"),
-		"少了托盘说明": strings.ReplaceAll(goodReadme, "托盘", "后台"),
+		"少了读回说明": strings.ReplaceAll(goodReadme, "读回", "读取"),
 	} {
 		if err := checkReadme([]byte(bad), "1.2.3"); err == nil {
 			t.Errorf("%s：应报错", name)
@@ -312,7 +312,7 @@ func writeZip(t *testing.T, path string, files map[string]string) {
 
 func TestUnpackWindows(t *testing.T) {
 	top := "S7AIStudio-1.2.3-Windows-x64/"
-	good := map[string]string{top: "", top + "S7AIStudio.exe": "MZ", top + "README.txt": goodReadme}
+	good := map[string]string{top: "", top + "S7AIStudio.exe": "MZ", top + "README.txt": goodReadme, top + "VERSION.txt": "1.2.3"}
 	pkg := filepath.Join(t.TempDir(), "S7AIStudio-1.2.3-Windows-x64.zip")
 	writeZip(t, pkg, good)
 	dir := t.TempDir()
