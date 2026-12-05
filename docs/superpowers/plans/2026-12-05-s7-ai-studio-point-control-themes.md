@@ -46,7 +46,7 @@
 - `(*resultTable).MouseDown(event *desktop.MouseEvent)` delegates native table behavior and invokes the callback only for a same-position second click within 450 ms and 5 Fyne units.
 - The first click in a sequence clears the existing table selection before the native table tap so repeated clicks on an already-selected cell still produce a fresh selection callback. The second click does not clear selection.
 
-- [ ] **Step 1: Write failing tracker tests**
+- [x] **Step 1: Write failing tracker tests**
   - `TestPointClickTrackerRecognizesSamePositionDoubleClick`: first click is not a double; after `selectRow(2)`, a second click at the same position at +300 ms returns row 2 and `double=true`.
   - `TestPointClickTrackerRejectsDifferentPosition`: a second click more than 5 units away is not a double.
   - `TestPointClickTrackerRejectsExpiredClick`: a second click at +451 ms is not a double.
@@ -54,26 +54,26 @@
   - `TestResultTableIgnoresHeaderAndBlankAreaDoubleClick`: header and blank-area clicks never invoke the point callback.
   - `TestDoubleClickUsesFilteredSnapshotIndex`: a visible row after search/quality filtering opens the point at its mapped snapshot index, not the visible row number.
 
-- [ ] **Step 2: Run the focused tests and verify they fail**
+- [x] **Step 2: Run the focused tests and verify they fail**
   - Run: `go test -tags ci ./internal/ui -run 'TestPointClickTracker' -count=1`
   - Expected: FAIL because the tracker does not exist.
 
-- [ ] **Step 3: Implement the tracker and `resultTable` wrapper**
+- [x] **Step 3: Implement the tracker and `resultTable` wrapper**
   - Use `time.Time` only for the click interval; keep the tracker deterministic by passing `now` into `mouseDown`.
   - Delegate table mouse handling to the embedded Fyne table.
   - Preserve existing `OnSelected` and `OnUnselected` callbacks; record the visible row only after a data-cell selection.
   - Invoke `onDoubleClick` with the visible row index; do not infer a point from a stale raw index.
 
-- [ ] **Step 4: Wire the wrapper into the points panel**
+- [x] **Step 4: Wire the wrapper into the points panel**
   - Keep the existing column order, sizing, filtering, and single-click behavior.
   - Resolve `visibleRow -> visibleResultRows[visibleRow] -> snapshot.Results[index]` before opening the dialog.
   - Ignore stale/out-of-range mappings.
 
-- [ ] **Step 5: Run focused tests**
+- [x] **Step 5: Run focused tests**
   - Run: `go test -tags ci ./internal/ui -run 'TestPointClickTracker|TestResultTableIgnoresHeaderAndBlankAreaDoubleClick|TestDoubleClickUsesFilteredSnapshotIndex|TestFilteredResultSelectionUsesOriginalIndex' -count=1`
   - Expected: PASS; existing selection/filter tests remain unchanged in behavior.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
   - Commit message: `feat(ui): detect point result double-clicks`.
 
 ### Task 2: Independent point-control dialog with write safety
