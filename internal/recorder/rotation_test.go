@@ -47,7 +47,10 @@ func TestOversizedLegacyFileIsPreservedAndNewWritesUseSuccessor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	t.Cleanup(func() {
+		_ = r.Close()
+		waitForArchiveIdle(t, filepath.Dir(path))
+	})
 	if r.Path() == path {
 		t.Fatal("超限旧库应归档，新记录写入新文件")
 	}
