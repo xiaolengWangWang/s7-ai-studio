@@ -167,19 +167,26 @@ func (r *Recorder) reserveFile() (string, error) {
 }
 
 func (r *Recorder) rotateLocked() error {
+	r.dbMu.Lock()
+	defer r.dbMu.Unlock()
 	path, err := r.reserveFile()
 	if err != nil {
 		return err
 	}
-	next, err := openDatabase(path)
-	if err != nil {
-		return err
+	next, nextRead, err := openDatabasePools(path)
+	if err != nil { return err }
+	oldPath, old, oldRead := r.path, r.db, r.readDB
+	r.db, r.readDB, r.path = next, nextRead, path
+	// dbMu excludes in-flight readers. Close the read pool before checkpointing
+	// and closing the old writer so its WAL can become a self-contained file.
+	var closeErr error
+	if oldRead != nil { closeErr = errors.Join(closeErr, oldRead.Close()) }
+	if old != nil {
+		if _, err := old.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil { closeErr = errors.Join(closeErr, err) }
+		closeErr = errors.Join(closeErr, old.Close())
 	}
-	old := r.db
-	r.db, r.path = next, path
-	// Closing SQLite checkpoints the WAL when possible. Never rename/delete the
-	// archive: a management tool or another process may still have it open.
-	return old.Close()
+	if closeErr == nil { go r.archiveAndPruneAsync(oldPath) }
+	return closeErr
 }
 
 func (r *Recorder) writeLocked(write func() error) error {
@@ -247,16 +254,15 @@ func (r *Recorder) ensureSessionLocked(id int64) error {
 }
 
 func readDatabase(path string) (*sql.DB, error) {
-	return sql.Open(driverName, readDSN(path))
+	return openReadPool(path)
 }
 
 // Snapshot copies the database at path, including rows still in its WAL, into a
 // new self-contained file dst (which must not exist). It is safe while writing.
 func Snapshot(path, dst string) error {
-	db, err := readDatabase(path)
-	if err != nil {
-		return err
-	}
+	db, err := sql.Open(driverName, snapshotDSN(path))
+	if err != nil { return err }
+	db.SetMaxOpenConns(1)
 	defer db.Close()
 	_, err = db.Exec(`VACUUM INTO ?`, dst)
 	return err

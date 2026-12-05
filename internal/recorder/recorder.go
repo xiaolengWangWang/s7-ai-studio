@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -76,8 +77,10 @@ var ErrClosed = errors.New("报文记录已关闭")
 // Recorder 写入是异步的：Record 只把记录放进缓冲，后台每 200 ms 或满 500 条批量写一次事务，
 // 磁盘再慢也不拖慢通信。缓冲满时丢弃并计数（Dropped）。
 type Recorder struct {
-	db        *sql.DB
-	dbMu      sync.RWMutex // protects database rotation and synchronous queries/writes
+	db        *sql.DB // single-connection writer pool
+	readDB    *sql.DB // bounded read-only pool; nil only in focused package tests
+	writeMu   sync.Mutex // serializes the writer goroutine and synchronous writes
+	dbMu      sync.RWMutex // protects pool swaps and keeps in-flight readers alive
 	root      string
 	path      string
 	daily     bool                    // 按天分文件，见 OpenDaily
@@ -133,18 +136,17 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 			return nil, fmt.Errorf("创建报文数据库失败：%w", err)
 		}
 	}
-	r.db, err = openDatabase(r.path)
+	r.db, r.readDB, err = openDatabasePools(r.path)
 	if errors.Is(err, errSizeLimit) || isFull(err) {
 		// Schema upgrades may need more pages than the archive has left.
 		// Preserve its rows and initialize a successor under the same limit.
 		if r.path, err = r.reserveFile(); err == nil {
-			r.db, err = openDatabase(r.path)
+			r.db, r.readDB, err = openDatabasePools(r.path)
 		}
 	}
 	if err != nil {
-		if r.db != nil {
-			r.db.Close()
-		}
+		if r.readDB != nil { _ = r.readDB.Close() }
+		if r.db != nil { _ = r.db.Close() }
 		return nil, fmt.Errorf("打开报文数据库 %s 失败：%w", path, err)
 	}
 	go r.loop()
@@ -161,6 +163,8 @@ func openDatabase(path string) (*sql.DB, error) {
 	// max_page_count is connection-local; keep the configured connection alive.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
 	var size, pages, allowed, actual int64
 	err = db.QueryRow("PRAGMA page_size").Scan(&size)
 	if err == nil {
@@ -196,6 +200,41 @@ func openDatabase(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("打开报文数据库 %s 失败：%w", path, err)
 	}
 	return db, nil
+}
+
+// openDatabasePools keeps writes on one connection and serves concurrent UI
+// queries from a bounded read-only pool. All connection-local PRAGMAs live in
+// their DSNs so newly opened pooled connections inherit the same settings.
+func openDatabasePools(path string) (*sql.DB, *sql.DB, error) {
+	write, err := openDatabase(path)
+	if err != nil { return nil, nil, err }
+	read, err := openReadPool(path)
+	if err != nil { _ = write.Close(); return nil, nil, err }
+	return write, read, nil
+}
+
+func openReadPool(path string) (*sql.DB, error) {
+	db, err := sql.Open(driverName, readDSN(path))
+	if err != nil { return nil, err }
+	maxOpen := min(4, max(1, runtime.NumCPU()))
+	db.SetMaxOpenConns(maxOpen)
+	db.SetMaxIdleConns(min(2, maxOpen))
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	if err := db.Ping(); err != nil { _ = db.Close(); return nil, err }
+	return db, nil
+}
+
+func (r *Recorder) reader() *sql.DB {
+	if r.readDB != nil { return r.readDB }
+	return r.db
+}
+
+// PoolStats exposes pool pressure for the diagnostics panel.
+func (r *Recorder) PoolStats() (write, read sql.DBStats) {
+	if r.db != nil { write = r.db.Stats() }
+	if db := r.reader(); db != nil { read = db.Stats() }
+	return write, read
 }
 
 // migrate 串行升级旧库的日志、连接标识和压缩标记列，失败时整次回滚。
@@ -320,8 +359,8 @@ func (r *Recorder) loop() {
 }
 
 func (r *Recorder) insert(batch []item) error {
-	r.dbMu.Lock()
-	defer r.dbMu.Unlock()
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 	return r.insertLocked(batch)
 }
 
@@ -400,9 +439,18 @@ func (r *Recorder) Close() error {
 		close(r.ch)
 		r.mu.Unlock()
 		<-r.done
+		r.writeMu.Lock()
+		defer r.writeMu.Unlock()
 		r.dbMu.Lock()
 		defer r.dbMu.Unlock()
-		r.closeErr = errors.Join(r.writeErr, r.db.Close())
+		var closeErrors []error
+		if r.readDB != nil { closeErrors = append(closeErrors, r.readDB.Close()); r.readDB = nil }
+		if r.db != nil {
+			if _, err := r.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil { closeErrors = append(closeErrors, err) }
+			closeErrors = append(closeErrors, r.db.Close()); r.db = nil
+		}
+		closeErrors = append(closeErrors, r.writeErr)
+		r.closeErr = errors.Join(closeErrors...)
 	})
 	return r.closeErr
 }
@@ -420,8 +468,8 @@ func (r *Recorder) checkOpen() error {
 
 // StartSession 在连接建立时调用，返回会话 ID。
 func (r *Recorder) StartSession(mode device.Protocol, target string, window int) (int64, error) {
-	r.dbMu.Lock()
-	defer r.dbMu.Unlock()
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 	if err := r.checkOpen(); err != nil {
 		return 0, err
 	}
@@ -443,8 +491,8 @@ func (r *Recorder) StartSession(mode device.Protocol, target string, window int)
 
 // EndSession 在断开时调用。
 func (r *Recorder) EndSession(id int64) error {
-	r.dbMu.Lock()
-	defer r.dbMu.Unlock()
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 	if err := r.checkOpen(); err != nil {
 		return err
 	}
@@ -497,8 +545,8 @@ func (r *Recorder) Log(session int64, e Event) error {
 	if err != nil {
 		return err
 	}
-	r.dbMu.Lock()
-	defer r.dbMu.Unlock()
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 	if err := r.checkOpen(); err != nil {
 		return err
 	}
@@ -523,7 +571,8 @@ func (r *Recorder) Events(session int64) ([]Event, error) {
 func (r *Recorder) events(session int64, limit int) ([]Event, error) {
 	r.dbMu.RLock()
 	defer r.dbMu.RUnlock()
-	columns, err := databaseColumns(r.db, "events")
+	db := r.reader()
+	columns, err := databaseColumns(db, "events")
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +586,7 @@ func (r *Recorder) events(session int64, limit int) ([]Event, error) {
 		}
 		return fallback
 	}
-	rows, err := r.db.Query(`SELECT time, kind, detail, `+optional("window", "0")+`, `+optional("analysis", "''")+`, `+optional("tx", "NULL")+`, `+optional("rx", "NULL")+`, `+codecColumn+`
+	rows, err := db.Query(`SELECT time, kind, detail, `+optional("window", "0")+`, `+optional("analysis", "''")+`, `+optional("tx", "NULL")+`, `+optional("rx", "NULL")+`, `+codecColumn+`
 		FROM events WHERE session_id = ? ORDER BY id DESC LIMIT ?`, session, limit)
 	if err != nil {
 		return nil, err
@@ -580,9 +629,10 @@ type Session struct {
 func (r *Recorder) Sessions(limit int) ([]Session, error) {
 	r.dbMu.RLock()
 	defer r.dbMu.RUnlock()
+	db := r.reader()
 	// LIMIT first keeps summary work proportional to the selected sessions,
 	// instead of scanning every archived packet before selecting recent ones.
-	rows, err := r.db.Query(`WITH recent AS (
+	rows, err := db.Query(`WITH recent AS (
 		SELECT id, started_at, ended_at, protocol, target, window FROM sessions
 		ORDER BY started_at DESC, id DESC LIMIT ?
 	)
@@ -617,7 +667,8 @@ func (r *Recorder) Sessions(limit int) ([]Session, error) {
 func (r *Recorder) Packets(session int64, limit int) ([]device.Event, error) {
 	r.dbMu.RLock()
 	defer r.dbMu.RUnlock()
-	columns, err := databaseColumns(r.db, "packets")
+	db := r.reader()
+	columns, err := databaseColumns(db, "packets")
 	if err != nil {
 		return nil, err
 	}
@@ -636,7 +687,7 @@ func (r *Recorder) Packets(session int64, limit int) ([]device.Event, error) {
 	if columns["metadata"] {
 		metadataColumn = "metadata"
 	}
-	rows, err := r.db.Query(`SELECT time, request_id, direction, protocol, slave, tx_id, function, address, count, raw,
+	rows, err := db.Query(`SELECT time, request_id, direction, protocol, slave, tx_id, function, address, count, raw,
 		status, rtt_us, error, `+connectionColumn+`, `+codecColumn+`, `+operationColumn+`, `+metadataColumn+` FROM packets WHERE session_id = ? ORDER BY id DESC LIMIT ?`, session, limit)
 	if err != nil {
 		return nil, err
@@ -674,8 +725,8 @@ func (r *Recorder) Packets(session int64, limit int) ([]device.Event, error) {
 
 // Prune 删除 before 之前的收发记录，以及已经没有记录、也早于 before 的会话。
 func (r *Recorder) Prune(before time.Time) error {
-	r.dbMu.Lock()
-	defer r.dbMu.Unlock()
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
 	if _, err := r.db.Exec(`DELETE FROM packets WHERE time < ?`, before.UnixMicro()); err != nil {
 		return err
 	}

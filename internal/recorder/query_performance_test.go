@@ -86,9 +86,7 @@ func TestBatchKeepsInterleavedSessionsAcrossRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.dbMu.Lock()
 	err = r.rotateLocked()
-	r.dbMu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
