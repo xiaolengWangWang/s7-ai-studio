@@ -99,8 +99,8 @@ func (d *Desktop) clearTable() {
 // copyResults 把结果表按制表符分隔复制，可直接粘贴到 Excel。
 func (d *Desktop) copyResults() {
 	lines := []string{strings.Join(resultHeads, "\t")}
-	for _, r := range d.rows {
-		lines = append(lines, strings.Join(r, "\t"))
+	for _, index := range d.visibleResultRows {
+		lines = append(lines, strings.Join(d.rows[index], "\t"))
 	}
 	d.app.Clipboard().SetContent(strings.Join(lines, "\n"))
 }
@@ -170,13 +170,19 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.pollingTiming.Wrapping = fyne.TextWrapWord
 	fields := container.NewBorder(nil, nil, widget.NewLabel("地址"), container.NewHBox(widget.NewLabel("类型"), d.kind, widget.NewLabel("数量"), container.NewGridWrap(fyne.NewSize(64, 34), d.count)), d.addresses)
 	actions := container.NewBorder(nil, nil, container.NewHBox(d.readBtn, d.pollBtn, d.stopPollBtn, widget.NewLabel("间隔（ms）"), container.NewGridWrap(fyne.NewSize(90, 36), d.interval)), container.NewHBox(d.importBtn, d.copyResultBtn))
-	d.table = widget.NewTable(func() (int, int) { return len(d.rows), len(resultHeads) }, func() fyne.CanvasObject {
+	d.resultSearch = entry("", "搜索地址 / 名称 / 值")
+	d.resultQuality = widget.NewSelect([]string{"全部","GOOD","BAD","UNKNOWN","收藏"},nil)
+	d.resultQuality.SetSelected("全部")
+	d.resultFilterInfo = widget.NewLabel("")
+	d.table = widget.NewTable(func() (int, int) { return len(d.visibleResultRows), len(resultHeads) }, func() fyne.CanvasObject {
 		l := widget.NewLabel("")
 		l.Truncation = fyne.TextTruncateEllipsis
 		return l
 	}, func(id widget.TableCellID, o fyne.CanvasObject) {
+		if id.Row<0 || id.Row>=len(d.visibleResultRows) || id.Col<0 || id.Col>=len(workspaceResultColumns) {return}
+		row:=d.rows[d.visibleResultRows[id.Row]]
 		col := workspaceResultColumns[id.Col]
-		setText(o.(*widget.Label), d.rows[id.Row][col], cellImportance(d.rows[id.Row], col))
+		setText(o.(*widget.Label), row[col], cellImportance(row, col))
 	})
 	d.table.ShowHeaderRow = true
 	d.table.CreateHeader = func() fyne.CanvasObject {
@@ -191,9 +197,11 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 		d.table.SetColumnWidth(i, w)
 	}
 	d.table.OnSelected = func(id widget.TableCellID) {
-		if id.Row >= 0 && id.Row < len(d.snapshot.Results) {
-			d.selectedResultRow = id.Row
-			d.selectedResultAddress = d.snapshot.Results[id.Row].Address
+		if id.Row >= 0 && id.Row < len(d.visibleResultRows) {
+			i:=d.visibleResultRows[id.Row]
+			if i>=len(d.snapshot.Results){return}
+			d.selectedResultRow = i
+			d.selectedResultAddress = d.snapshot.Results[i].Address
 			d.updateControls()
 		}
 	}
@@ -250,7 +258,10 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	addressLine := container.NewBorder(nil, nil, sectionTitle("控制地址"), container.NewHBox(widget.NewLabel("类型"), d.writeKind, widget.NewLabel("数量"), container.NewGridWrap(fyne.NewSize(64, 34), d.writeCount), d.useReadBtn), d.writeAddress)
 	bottom := container.NewVBox(widget.NewSeparator(), addressLine, d.controlTarget, writeLine, d.writeStatusScroll)
 	summary := container.NewBorder(nil, nil, nil, container.NewHBox(d.resultDetailBtn, d.useSelectedBtn), d.resultSummary)
-	top := container.NewVBox(fields, actions, d.pollingTiming, d.tableInfo, summary)
+	d.resultSearch.OnChanged=func(string){d.refreshResultFilter()}
+	d.resultQuality.OnChanged=func(string){d.refreshResultFilter()}
+	filter:=container.NewBorder(nil,nil,nil,container.NewHBox(d.resultQuality,d.resultFilterInfo),d.resultSearch)
+	top := container.NewVBox(fields, actions, d.pollingTiming, d.tableInfo, summary,filter)
 	return container.NewBorder(top, bottom, nil, nil, container.NewStack(d.table, container.NewCenter(d.emptyHint)))
 }
 

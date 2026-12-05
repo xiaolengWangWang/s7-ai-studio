@@ -22,6 +22,14 @@ import (
 )
 
 type Desktop struct {
+	resultSearch *widget.Entry
+	resultQuality *widget.Select
+	resultFilterInfo *widget.Label
+	visibleResultRows []int
+	favoritePoints map[device.Address]bool
+	trends *trendBuffer
+	trendRefresh func()
+
 	parent *Desktop
 	version string
 	childrenMu sync.Mutex
@@ -321,6 +329,8 @@ func (d *Desktop) refresh(s service.Snapshot) {
 	d.revision = s.Revision
 	if d.generation != s.Generation {
 		d.generation = s.Generation
+		d.favoritePoints = nil
+		d.trends = nil
 		d.controlPoint = nil
 		d.controlGeneration = 0
 		d.setControlFields("", "DINT", 1)
@@ -364,7 +374,8 @@ func (d *Desktop) refresh(s service.Snapshot) {
 		d.selectedResultAddress = device.Address{}
 		d.table.UnselectAll()
 	}
-	d.table.Refresh()
+	d.refreshResultFilter()
+	d.captureTrend(s)
 	setText(d.resultSummary, resultQualitySummary(s.Results), resultQualityImportance(s.Results))
 	info, infoImportance := d.tableSummary(verdicts)
 	setText(d.tableInfo, info, infoImportance)
