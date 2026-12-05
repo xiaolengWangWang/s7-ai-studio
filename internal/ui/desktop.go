@@ -22,6 +22,9 @@ import (
 )
 
 type Desktop struct {
+	writeAddress, writeCount *widget.Entry
+	writeKind *widget.Select
+	settingControlFields bool
 	selectedResultRow int
 	selectedResultAddress device.Address
 	controlPoint *service.Point
@@ -301,6 +304,7 @@ func (d *Desktop) refresh(s service.Snapshot) {
 		d.generation = s.Generation
 		d.controlPoint = nil
 		d.controlGeneration = 0
+		d.setControlFields("", "DINT", 1)
 		d.selectedResultRow = -1
 		d.selectedResultAddress = device.Address{}
 		d.table.UnselectAll()

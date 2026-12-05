@@ -208,15 +208,33 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.writeBtn = widget.NewButtonWithIcon("确认写入…", theme.UploadIcon(), d.confirmWrite)
 	d.writeBtn.Importance = widget.WarningImportance
 	submit(d.writeValue, d.writeBtn)
+	d.writeAddress = entry("", "独立控制地址，留空使用读取地址")
+	d.writeKind = widget.NewSelect(append([]string{"CHAR"}, d.kind.Options...), nil)
+	d.writeKind.SetSelected("DINT")
+	d.writeCount = entry("1", "数量")
 	d.controlTarget = widget.NewLabel("控制地址：当前读取地址")
 	d.controlTarget.Truncation = fyne.TextTruncateEllipsis
 	d.useReadBtn = widget.NewButton("使用读取地址", d.useReadControl)
 	d.boolTrueBtn = widget.NewButton("填 1", func() { d.writeValue.SetText("true") })
 	d.boolFalseBtn = widget.NewButton("填 0", func() { d.writeValue.SetText("false") })
 	d.writeValue.OnChanged = func(string) { d.updateControls() }
+	controlChanged := func(string) {
+		if d.settingControlFields {
+			return
+		}
+		d.controlPoint = nil
+		d.controlGeneration = 0
+		d.allowWrite.SetChecked(false)
+		d.writeValue.SetText("")
+		d.updateControls()
+	}
+	d.writeAddress.OnChanged = controlChanged
+	d.writeKind.OnChanged = controlChanged
+	d.writeCount.OnChanged = controlChanged
 	// Do not carry a previously entered value over to a different manual target.
 	manualChanged := func(string) {
-		if d.controlPoint == nil {
+		if d.controlPoint == nil && strings.TrimSpace(d.writeAddress.Text) == "" {
+			d.allowWrite.SetChecked(false)
 			d.writeValue.SetText("")
 		}
 		d.updateControls()
@@ -229,8 +247,8 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	writeLine := container.NewBorder(nil, nil, d.allowWrite, container.NewHBox(d.boolFalseBtn, d.boolTrueBtn, d.writeBtn), d.writeValue)
 	d.writeStatusScroll = container.NewVScroll(d.writeStatus)
 	d.writeStatusScroll.SetMinSize(fyne.NewSize(0, 44))
-	targetLine := container.NewBorder(nil, nil, sectionTitle("控制"), container.NewHBox(d.useReadBtn), d.controlTarget)
-	bottom := container.NewVBox(widget.NewSeparator(), targetLine, writeLine, d.writeStatusScroll)
+	addressLine := container.NewBorder(nil, nil, sectionTitle("控制地址"), container.NewHBox(widget.NewLabel("类型"), d.writeKind, widget.NewLabel("数量"), container.NewGridWrap(fyne.NewSize(64, 34), d.writeCount), d.useReadBtn), d.writeAddress)
+	bottom := container.NewVBox(widget.NewSeparator(), addressLine, d.controlTarget, writeLine, d.writeStatusScroll)
 	summary := container.NewBorder(nil, nil, nil, container.NewHBox(d.resultDetailBtn, d.useSelectedBtn), d.resultSummary)
 	top := container.NewVBox(fields, actions, d.pollingTiming, d.tableInfo, summary)
 	return container.NewBorder(top, bottom, nil, nil, container.NewStack(d.table, container.NewCenter(d.emptyHint)))
@@ -326,16 +344,25 @@ func (d *Desktop) confirmWrite() {
 		return
 	}
 	req := service.WriteRequest{Point: p, Value: d.writeValue.Text, Generation: s.Generation}
+	preview, err := d.controller.PreviewWrite(req)
+	if err != nil {
+		dialog.ShowError(err, d.win)
+		return
+	}
 	value := req.Value
 	if value == "" {
 		value = "（空字符串）"
 	}
-	d.confirmation = dialog.NewConfirm("确认 PLC 写入", fmt.Sprintf("目标：%s\n地址：%s\n类型：%s × %d\n值：%s\n\n分段写入不具备事务原子性。UNKNOWN 不会自动重试。", s.Target, p.Address, p.Type, p.Count, value), func(ok bool) {
+	d.confirmation = dialog.NewConfirm("确认 PLC 写入", fmt.Sprintf("目标：%s\n地址：%s\n实际地址：%s\n类型：%s × %d\n当前值：%s\n目标值：%s\n编码预览：%s\n\n确认后写入并独立读回。分段写入非原子操作，UNKNOWN 不会自动重试。", s.Target, p.Address, preview.Address.String(), p.Type, p.Count, d.controlCurrentValue(preview.Address), value, controlHex(preview.Bytes)), func(ok bool) {
 		if !ok {
 			return
 		}
-		approved := d.allowWrite.Checked
-		d.run(func(ctx context.Context) error { return d.controller.Write(ctx, req, approved) })
+		current, err := d.effectiveControlPoint()
+		if err != nil || current != req.Point || d.writeValue.Text != req.Value || d.controller.Snapshot().Generation != req.Generation || !d.allowWrite.Checked || d.busy != 0 {
+			dialog.ShowInformation("控制参数已变化", "请重新确认当前控制指令。", d.win)
+			return
+		}
+		d.run(func(ctx context.Context) error { return d.controller.Write(ctx, req, true) })
 	}, d.win)
 	d.confirmation.SetConfirmText("确认写入")
 	d.confirmation.SetDismissText("取消")

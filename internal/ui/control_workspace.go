@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"fyne.io/fyne/v2/dialog"
@@ -24,6 +25,20 @@ func (d *Desktop) effectiveControlPoint() (service.Point, error) {
 			return service.Point{}, fmt.Errorf("连接已变化，请重新选择控制点位")
 		}
 		return *d.controlPoint, nil
+	}
+	if address := strings.TrimSpace(d.writeAddress.Text); address != "" {
+		if strings.Contains(address, ",") {
+			return service.Point{}, fmt.Errorf("一次控制仅支持一个起始地址")
+		}
+		n, err := number(d.writeCount, "控制数量")
+		if err != nil || n < 1 || n > 65535 {
+			return service.Point{}, fmt.Errorf("控制数量须为 1..65535")
+		}
+		kind := device.DataType(d.writeKind.Selected)
+		if inferred, ok := device.PlatformType(address); ok {
+			kind = inferred
+		}
+		return service.Point{Address: address, Type: kind, Count: n}, nil
 	}
 	points, err := d.points()
 	if err != nil {
@@ -52,6 +67,7 @@ func (d *Desktop) stageSelectedControl() {
 	}
 	d.controlPoint = &service.Point{Address: address, Type: kind, Count: a.Count}
 	d.controlGeneration = s.Generation
+	d.setControlFields(address, string(kind), a.Count)
 	// Staging a point never authorizes or performs a write. Clear any value
 	// and permission from the previous target, without changing read inputs.
 	d.allowWrite.SetChecked(false)
@@ -62,6 +78,7 @@ func (d *Desktop) stageSelectedControl() {
 func (d *Desktop) useReadControl() {
 	d.controlPoint = nil
 	d.controlGeneration = 0
+	d.setControlFields("", "DINT", 1)
 	d.allowWrite.SetChecked(false)
 	d.writeValue.SetText("")
 	d.updateControls()
@@ -87,7 +104,7 @@ func (d *Desktop) refreshControlActions(ready, idle bool) {
 	r, selected := d.selectedResult()
 	enable(d.resultDetailBtn, selected)
 	enable(d.useSelectedBtn, ready && idle && selected && r.Quality == "GOOD")
-	enable(d.useReadBtn, d.controlPoint != nil && idle)
+	enable(d.useReadBtn, (d.controlPoint != nil || strings.TrimSpace(d.writeAddress.Text) != "") && idle)
 	p, err := d.effectiveControlPoint()
 	label := "请选择单个读取地址或选点控制"
 	isBool, isString := false, false
@@ -95,6 +112,8 @@ func (d *Desktop) refreshControlActions(ready, idle bool) {
 		label = fmt.Sprintf("%s · %s × %d", p.Address, p.Type, p.Count)
 		if d.controlPoint != nil {
 			label = "已选点：" + label
+		} else if strings.TrimSpace(d.writeAddress.Text) != "" {
+			label = "独立控制：" + label
 		} else {
 			label = "读取地址：" + label
 		}
@@ -109,4 +128,40 @@ func (d *Desktop) refreshControlActions(ready, idle bool) {
 	enabled := ready && idle && d.allowWrite.Checked && err == nil && (d.writeValue.Text != "" || isString)
 	enable(d.writeBtn, enabled)
 	visible(d.writeStatusScroll, d.allowWrite.Checked || d.snapshot.WriteResult != nil)
+}
+
+func (d *Desktop) setControlFields(address, kind string, count int) {
+	d.settingControlFields = true
+	defer func() { d.settingControlFields = false }()
+	d.writeAddress.SetText(address)
+	found := false
+	for _, opt := range d.writeKind.Options {
+		found = found || opt == kind
+	}
+	if !found {
+		d.writeKind.Options = append(d.writeKind.Options, kind)
+		d.writeKind.Refresh()
+	}
+	d.writeKind.SetSelected(kind)
+	d.writeCount.SetText(strconv.Itoa(count))
+}
+
+func (d *Desktop) controlCurrentValue(a device.Address) string {
+	// Compare the resolved wire address, not the user's spelling or alias.
+	a.Original = ""
+	for _, r := range d.snapshot.Results {
+		other := r.Address
+		other.Original = ""
+		if other == a && r.Quality == "GOOD" {
+			return device.FormatValue(r.Value) + "（最近读取，非实时保证）"
+		}
+	}
+	return "未读取"
+}
+
+func controlHex(data []byte) string {
+	if len(data) > 32 {
+		return fmt.Sprintf("% X …（共 %d 字节，仅预览前 32 字节）", data[:32], len(data))
+	}
+	return fmt.Sprintf("% X", data)
 }

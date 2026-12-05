@@ -75,3 +75,38 @@ func TestSelectedControlInvalidatedOnConnectionChange(t *testing.T) {
 		t.Fatal("old connection write intent retained")
 	}
 }
+
+func TestIndependentControlAddressAndEncoding(t *testing.T) {
+	d, c := desktop(t, "")
+	if err := c.StartDemo(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	d.refresh(c.Snapshot())
+	d.addresses.SetText("DB1.DBD0, DB1.DBD4")
+	d.writeAddress.SetText("DB1.DBD0")
+	d.writeKind.SetSelected("DINT")
+	d.allowWrite.SetChecked(true)
+	d.writeValue.SetText("123")
+	d.confirmWrite()
+	if d.confirmation == nil || c.Snapshot().WriteResult != nil {
+		t.Fatal("preview must not issue a write")
+	}
+	d.confirmation.Dismiss()
+	d.confirmWrite()
+	d.confirmation.Confirm()
+	d.workers.Wait()
+	d.refresh(c.Snapshot())
+	if c.Snapshot().Readback != "一致" || d.addresses.Text != "DB1.DBD0, DB1.DBD4" {
+		t.Fatal("direct control did not verify or changed read addresses")
+	}
+	d.writeAddress.SetText("DB1.DBD4")
+	if d.allowWrite.Checked || d.writeValue.Text != "" {
+		t.Fatal("address change must clear old intent")
+	}
+}
+
+func TestControlHexPreview(t *testing.T) {
+	if got := controlHex([]byte{0, 0, 0, 123}); got != "00 00 00 7B" {
+		t.Fatal(got)
+	}
+}
