@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -21,18 +22,22 @@ import (
 
 const maxTrendPoints=32
 const maxTrendSamples=600
-type trendSample struct{
+const maxTrendOverlay=6
+
+type trendSample struct {
 	At time.Time
 	Raw string
 	Value float64
 	Valid bool
 	Quality string
 }
-type trendBuffer struct{
+type trendBuffer struct {
 	generation uint64
 	target string
 	order []device.Address
 	series map[device.Address][]trendSample
+	units map[device.Address]string
+	truncated bool
 }
 func trendNumeric(r device.ReadResult)(float64,bool){
 	if r.Quality!="GOOD"||r.Address.Count!=1{return 0,false}
@@ -45,7 +50,11 @@ func trendNumeric(r device.ReadResult)(float64,bool){
 	}
 	return 0,false
 }
+func newTrendBuffer(target string,generation uint64)*trendBuffer{
+	return &trendBuffer{generation:generation,target:target,series:make(map[device.Address][]trendSample),units:make(map[device.Address]string)}
+}
 func(t *trendBuffer) appendResults(results []device.ReadResult){
+	if t.series==nil{t.series=make(map[device.Address][]trendSample)}
 	for _,r:=range results{
 		if r.Time.IsZero()||r.Address.Count!=1{continue}
 		n,ok:=trendNumeric(r)
@@ -63,13 +72,28 @@ func(t *trendBuffer) appendResults(results []device.ReadResult){
 		t.series[r.Address]=series
 	}
 }
+func trendFromPackets(target string,generation uint64,packets []device.Event)*trendBuffer{
+	t:=newTrendBuffer(target,generation)
+	for _,packet:=range packets{
+		for _,result:=range packet.Results{
+			if result.Read==nil{continue}
+			r:=*result.Read
+			if r.Time.IsZero(){r.Time=packet.Time}
+			t.appendResults([]device.ReadResult{r})
+		}
+	}
+	return t
+}
 func(d *Desktop) captureTrend(s service.Snapshot){
 	if s.Generation==0||s.State!="connected"{
 		if d.trendRefresh!=nil{d.trendRefresh()}
 		return
 	}
 	if d.trends==nil||d.trends.generation!=s.Generation{
-		d.trends=&trendBuffer{generation:s.Generation,target:s.Target,series:make(map[device.Address][]trendSample)}
+		d.trends=newTrendBuffer(s.Target,s.Generation)
+	}
+	for _,r:=range s.Results{
+		if m,ok:=d.meta[pointKey(r.Address.Original)];ok{d.trends.units[r.Address]=m.Unit}
 	}
 	d.trends.appendResults(s.Results)
 	if d.trendRefresh!=nil{d.trendRefresh()}
@@ -83,105 +107,106 @@ func trendStats(samples []trendSample)(lo,hi,mean float64,n int){
 	}
 	return
 }
-// Values are normalized before scaling, avoiding overflow at large magnitudes.
-func trendImage(samples []trendSample) fyne.CanvasObject{
-	const w,h float32=640,220
-	bg:=canvas.NewRectangle(color.NRGBA{R:0xE4,G:0xEB,B:0xE9,A:0xff})
-	bg.Resize(fyne.NewSize(w,h))
-	items:=[]fyne.CanvasObject{bg}
-	lo,hi,_,n:=trendStats(samples)
-	if n>0&&len(samples)>1{
-		scale:=max(1,math.Abs(lo),math.Abs(hi))
-		a,b:=lo/scale,hi/scale
-		if a==b{a-=0.05;b+=0.05}
-		start,end:=samples[0].At,samples[len(samples)-1].At
+func trendCompatible(t *trendBuffer,anchor device.Address)[]device.Address{
+	var out []device.Address
+	for _,a:=range t.order{if a.Type==anchor.Type&&t.units[a]==t.units[anchor]{out=append(out,a)}}
+	return out
+}
+func trendSelected(t *trendBuffer,selected []string,labels map[string]device.Address)[]device.Address{
+	out:=make([]device.Address,0,min(len(selected),maxTrendOverlay))
+	for _,label:=range selected{if a,ok:=labels[label];ok&&!containsAddress(out,a)&&len(out)<maxTrendOverlay{out=append(out,a)}}
+	return out
+}
+func containsAddress(list []device.Address,a device.Address)bool{for _,x:=range list{if x==a{return true}};return false}
+var trendPalette=[]color.NRGBA{
+	{R:0x35,G:0x68,B:0x4F,A:0xff},{R:0x52,G:0x6F,B:0x82,A:0xff},
+	{R:0xB0,G:0x78,B:0x3C,A:0xff},{R:0x8A,G:0x62,B:0x91,A:0xff},
+	{R:0xB0,G:0x58,B:0x58,A:0xff},{R:0x45,G:0x88,B:0x85,A:0xff},
+}
+func trendImageMulti(t *trendBuffer,addresses []device.Address)fyne.CanvasObject{
+	const w,h float32=720,260
+	items:=[]fyne.CanvasObject{canvas.NewRectangle(color.NRGBA{R:0xF4,G:0xF6,B:0xF5,A:0xff})}
+	var lo,hi float64
+	var start,end time.Time
+	n:=0
+	for _,a:=range addresses{for _,s:=range t.series[a]{
+		if start.IsZero()||s.At.Before(start){start=s.At};if end.IsZero()||s.At.After(end){end=s.At}
+		if !s.Valid{continue};if n==0{lo,hi=s.Value,s.Value}else{lo=min(lo,s.Value);hi=max(hi,s.Value)};n++
+	}}
+	for i:=0;i<5;i++{
+		y:=float32(i+1)*(h-24)/5+12
+		line:=canvas.NewLine(color.NRGBA{R:0xD8,G:0xDF,B:0xDC,A:0xff});line.Position1=fyne.NewPos(12,y);line.Position2=fyne.NewPos(w-12,y);items=append(items,line)
+	}
+	if n>0{
+		scale:=max(1,math.Abs(lo),math.Abs(hi));a,b:=lo/scale,hi/scale;if a==b{a-=0.05;b+=0.05}
 		duration:=end.Sub(start).Seconds()
-		if duration>0{
-			var prev fyne.Position
-			hasPrev:=false
-			for _,s:=range samples{
+		for seriesIndex,address:=range addresses{
+			var prev fyne.Position;hasPrev:=false
+			for _,s:=range t.series[address]{
 				if !s.Valid{hasPrev=false;continue}
-				x:=float32(s.At.Sub(start).Seconds()/duration)*(w-24)+12
-				y:=h-12-float32((s.Value/scale-a)/(b-a))*(h-24)
-				pos:=fyne.NewPos(x,y)
-				if hasPrev{
-					line:=canvas.NewLine(color.NRGBA{R:0x52,G:0x6F,B:0x82,A:0xff})
-					line.Position1=prev;line.Position2=pos;line.StrokeWidth=2
-					items=append(items,line)
-				}
-				dot:=canvas.NewCircle(color.NRGBA{R:0x35,G:0x68,B:0x4F,A:0xff})
-				dot.Move(fyne.NewPos(x-2,y-2));dot.Resize(fyne.NewSize(4,4))
-				items=append(items,dot)
+				x:=float32(0);if duration>0{x=float32(s.At.Sub(start).Seconds()/duration)*(w-24)+12}else{x=w/2}
+				y:=h-12-float32((s.Value/scale-a)/(b-a))*(h-24);pos:=fyne.NewPos(x,y)
+				if hasPrev{line:=canvas.NewLine(trendPalette[seriesIndex%len(trendPalette)]);line.Position1=prev;line.Position2=pos;line.StrokeWidth=2;items=append(items,line)}
+				dot:=canvas.NewCircle(trendPalette[seriesIndex%len(trendPalette)]);dot.Move(fyne.NewPos(x-2,y-2));dot.Resize(fyne.NewSize(4,4));items=append(items,dot)
 				prev,hasPrev=pos,true
 			}
 		}
 	}
-	return container.NewWithoutLayout(items...)
+	plot:=container.NewWithoutLayout(items...);plot.Resize(fyne.NewSize(w,h));return plot
 }
-func trendCSV(t *trendBuffer,a device.Address) string{
-	var b bytes.Buffer
-	b.WriteString("\ufeff")
-	w:=csv.NewWriter(&b)
-	w.UseCRLF=true
-	_ = w.Write([]string{"target","generation","address","type","timestamp","quality","value"})
-	for _,s:=range t.series[a]{
-		_ = w.Write([]string{t.target,strconv.FormatUint(t.generation,10),a.String(),string(a.Type),s.At.Format(time.RFC3339Nano),s.Quality,s.Raw})
-	}
-	w.Flush()
-	return b.String()
+func trendCSVMany(t *trendBuffer,addresses []device.Address)string{
+	var b bytes.Buffer;b.WriteString("\ufeff")
+	w:=csv.NewWriter(&b);w.UseCRLF=true
+	_ = w.Write([]string{"target","generation","address","type","unit","timestamp","quality","value"})
+	for _,a:=range addresses{for _,s:=range t.series[a]{_ = w.Write([]string{t.target,strconv.FormatUint(t.generation,10),a.String(),string(a.Type),t.units[a],s.At.Format(time.RFC3339Nano),s.Quality,s.Raw})}}
+	w.Flush();return b.String()
 }
+func trendCSV(t *trendBuffer,a device.Address)string{return trendCSVMany(t,[]device.Address{a})}
 func(d *Desktop) showTrend(){
-	if d.trendRefresh!=nil{return}
 	if d.trends==nil||len(d.trends.order)==0{dialog.ShowInformation("实时趋势","请先读取数值或 BOOL 点位，建议启动轮询。",d.win);return}
-	t:=d.trends
-	choices:=make([]string,len(t.order))
-	for i,a:=range t.order{choices[i]=fmt.Sprintf("%d · %s · %s",i+1,a.String(),a.Type)}
-	selectPoint:=widget.NewSelect(choices,nil)
-	selectPoint.SetSelectedIndex(0)
-	if r,ok:=d.selectedResult();ok{for i,a:=range t.order{if a==r.Address{selectPoint.SetSelectedIndex(i);break}}}
-	stats:=widget.NewLabel("")
-	stats.Wrapping=fyne.TextWrapWord
-	plot:=container.NewStack()
-	plotScroll:=container.NewScroll(plot)
-	plotScroll.SetMinSize(fyne.NewSize(640,220))
+	d.showTrendBuffer(d.trends,true,"实时采集")
+}
+func(d *Desktop) showTrendBuffer(t *trendBuffer,live bool,source string){
+	if d.trendDialogOpen||t==nil||len(t.order)==0{return}
+	d.trendDialogOpen=true
+	allChoices:=make([]string,len(t.order));addressByLabel:=make(map[string]device.Address,len(t.order))
+	for i,a:=range t.order{label:=fmt.Sprintf("%d · %s · %s",i+1,a.String(),a.Type);if t.units[a]!=""{label+=" · "+t.units[a]};allChoices[i]=label;addressByLabel[label]=a}
+	anchor:=widget.NewSelect(allChoices,nil);anchor.SetSelectedIndex(0)
+	checks:=widget.NewCheckGroup(nil,nil)
+	stats:=widget.NewLabel("");stats.Wrapping=fyne.TextWrapWord
+	plot:=container.NewStack();plotScroll:=container.NewScroll(plot);plotScroll.SetMinSize(fyne.NewSize(720,260))
 	pause:=widget.NewCheck("暂停刷新",nil)
-	refresh:=func(){
-		i:=selectPoint.SelectedIndex()
-		if i<0||i>=len(t.order){return}
-		if d.trends!=t{stats.SetText("原连接已变化；以下为旧会话缓存，不再更新。")}
+	labels:=make(map[string]device.Address)
+	var refresh func()
+	refresh=func(){
 		if pause.Checked{return}
-		samples:=t.series[t.order[i]]
-		lo,hi,avg,n:=trendStats(samples)
-		status:=fmt.Sprintf("有效 %d / %d · 最小 %.6g · 最大 %.6g · 平均 %.6g",n,len(samples),lo,hi,avg)
-		if n==0{status="暂无有效数值"}
-		if d.trends!=t{status="旧会话缓存（连接已变化） · "+status}
-		if len(samples)>0{status+="\n"+samples[0].At.Local().Format("15:04:05.000")+" — "+samples[len(samples)-1].At.Local().Format("15:04:05.000")}
-		stats.SetText(status)
-		plot.Objects=[]fyne.CanvasObject{trendImage(samples)}
-		plot.Refresh()
+		selected:=trendSelected(t,checks.Selected,labels)
+		if len(selected)==0{stats.SetText("请选择至少一个点位。");plot.Objects=nil;plot.Refresh();return}
+		var summary strings.Builder
+		for i,a:=range selected{lo,hi,avg,n:=trendStats(t.series[a]);if i>0{summary.WriteString("\n")};fmt.Fprintf(&summary,"%s：%d 个有效样本 · 最小 %.6g · 最大 %.6g · 平均 %.6g",a.String(),n,lo,hi,avg)}
+		if live&&d.trends!=t{summary.WriteString("\n原连接已变化；当前展示旧会话缓存，不再更新。")}
+		if t.truncated{summary.WriteString("\n历史查询达到上限，结果可能不完整。")}
+		stats.SetText(summary.String());plot.Objects=[]fyne.CanvasObject{trendImageMulti(t,selected)};plot.Refresh()
 	}
-	selectPoint.OnChanged=func(string){refresh()}
+	updateCompatible:=func(){
+		i:=anchor.SelectedIndex();if i<0||i>=len(t.order){return}
+		compatible:=trendCompatible(t,t.order[i]);options:=make([]string,0,len(compatible));labels=make(map[string]device.Address,len(compatible))
+		for _,a:=range compatible{for _,label:=range allChoices{if addressByLabel[label]==a{options=append(options,label);labels[label]=a;break}}}
+		checks.SetOptions(options);if len(options)>0{checks.SetSelected([]string{options[0]})};refresh()
+	}
+	anchor.OnChanged=func(string){updateCompatible()}
+	checks.OnChanged=func([]string){refresh()}
 	pause.OnChanged=func(bool){refresh()}
-	export:=widget.NewButton("导出 CSV…",func(){
-		i:=selectPoint.SelectedIndex();if i<0||i>=len(t.order){return}
-		content:=trendCSV(t,t.order[i])
-		save:=dialog.NewFileSave(func(w fyne.URIWriteCloser,err error){
-			if err!=nil{dialog.ShowError(err,d.win);return}
-			if w==nil{return}
-			_,err=w.Write([]byte(content))
-			closeErr:=w.Close()
-			if err==nil{err=closeErr}
-			if err!=nil{dialog.ShowError(err,d.win)}
-		},d.win)
-		save.SetFileName("点位趋势.csv")
-		save.SetFilter(storage.NewExtensionFileFilter([]string{".csv"}))
-		save.Show()
+	updateCompatible()
+	export:=widget.NewButton("导出所选 CSV…",func(){
+		selected:=trendSelected(t,checks.Selected,labels);if len(selected)==0{return};content:=trendCSVMany(t,selected)
+		save:=dialog.NewFileSave(func(w fyne.URIWriteCloser,err error){if err!=nil{dialog.ShowError(err,d.win);return};if w==nil{return};_,err=w.Write([]byte(content));closeErr:=w.Close();if err==nil{err=closeErr};if err!=nil{dialog.ShowError(err,d.win)}},d.win)
+		save.SetFileName("多点趋势.csv");save.SetFilter(storage.NewExtensionFileFilter([]string{".csv"}));save.Show()
 	})
-	d.trendRefresh=refresh
-	refresh()
-	content:=container.NewVBox(selectPoint,container.NewHBox(pause,export),stats,plotScroll,widget.NewLabel("最近最多 600 个界面实际收到的样本；非完整历史归档。"))
-	popup:=dialog.NewCustom("实时趋势","关闭",content,d.win)
-	popup.SetOnClosed(func(){d.trendRefresh=nil})
-	popup.Resize(settingsDialogSize(d.win.Canvas().Size(),760,440))
-	popup.Show()
+	refreshBtn:=widget.NewButton("刷新",refresh)
+	content:=container.NewVBox(widget.NewLabel("选择基准点位后，可叠加同类型、同单位的最多 6 个点位。"),anchor,checks,container.NewHBox(pause,refreshBtn,export),stats,plotScroll,widget.NewLabel(source+" · 每点最多 600 个样本；趋势缓存不是完整历史归档。"))
+	popup:=dialog.NewCustom("趋势分析","关闭",content,d.win)
+	popup.SetOnClosed(func(){d.trendDialogOpen=false;if live&&d.trendRefresh!=nil{d.trendRefresh=nil}})
+	if live{d.trendRefresh=refresh}
+	refresh();popup.Resize(settingsDialogSize(d.win.Canvas().Size(),860,600));popup.Show()
 }
