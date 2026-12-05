@@ -6,10 +6,8 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
-	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-	"io"
 	"s7-ai-studio/internal/device"
 	"s7-ai-studio/internal/pointtable"
 	"s7-ai-studio/internal/service"
@@ -90,33 +88,6 @@ func (d *Desktop) importTable(name string, data []byte) error {
 	return nil
 }
 
-func (d *Desktop) openTable() {
-	open := dialog.NewFileOpen(func(r fyne.URIReadCloser, e error) {
-		if e != nil {
-			dialog.ShowError(e, d.win)
-			return
-		}
-		if r == nil {
-			return
-		}
-		defer r.Close()
-		data, e := io.ReadAll(io.LimitReader(r, 16<<20+1))
-		if e == nil && len(data) > 16<<20 {
-			e = fmt.Errorf("点表文件超过 16 MB")
-		}
-		if e == nil {
-			e = d.importTable(r.URI().Name(), data)
-		}
-		if e != nil {
-			dialog.ShowError(e, d.win)
-		}
-	}, d.win)
-	open.SetFilter(storage.NewExtensionFileFilter([]string{".xlsx", ".csv"}))
-	open.SetConfirmText("导入")
-	open.SetDismissText("取消")
-	open.Show()
-}
-
 func (d *Desktop) clearTable() {
 	d.pointTable, d.meta = nil, nil
 	d.refresh(d.controller.Snapshot())
@@ -184,11 +155,13 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.importBtn = widget.NewButtonWithIcon("导入点表…", theme.FileIcon(), d.openTable)
 	d.clearTableBtn = widget.NewButtonWithIcon("清除点表", theme.ContentClearIcon(), d.clearTable)
 	d.copyResultBtn = widget.NewButtonWithIcon("复制结果", theme.ContentCopyIcon(), d.copyResults)
+	d.resultSummary = widget.NewLabel("点位 0 · 正常 0 · 异常 0 · 未知 0")
+	d.resultSummary.TextStyle = fyne.TextStyle{Bold: true}
 	d.tableInfo = widget.NewLabel("")
 	d.tableInfo.Truncation = fyne.TextTruncateEllipsis
 	d.pollingTiming = widget.NewLabel("")
 	d.pollingTiming.Wrapping = fyne.TextWrapWord
-	fields := container.NewBorder(nil, nil, widget.NewLabel("地址"), container.NewHBox(widget.NewLabel("类型"), d.kind, widget.NewLabel("数量"), container.NewGridWrap(fyne.NewSize(75, 36), d.count)), d.addresses)
+	fields := container.NewBorder(nil, nil, widget.NewLabel("地址"), container.NewHBox(widget.NewLabel("类型"), d.kind, widget.NewLabel("数量"), container.NewGridWrap(fyne.NewSize(64, 34), d.count)), d.addresses)
 	actions := container.NewBorder(nil, nil, container.NewHBox(d.readBtn, d.pollBtn, d.stopPollBtn, widget.NewLabel("间隔（ms）"), container.NewGridWrap(fyne.NewSize(90, 36), d.interval)), container.NewHBox(d.importBtn, d.clearTableBtn, d.copyResultBtn))
 	hint := widget.NewLabel("viSCADA 物模型导出（.xlsx）或 CSV：按“属性标识/地址”列读取，“模拟值/期望值”列用于核对。多个地址跨 PDU 读取时不是同一时刻的原子快照。")
 	hint.Truncation = fyne.TextTruncateEllipsis
@@ -208,7 +181,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 			o.(*widget.Label).SetText(resultHeads[id.Col])
 		}
 	}
-	for i, w := range []float32{120, 205, 70, 150, 150, 75, 115, 230} {
+	for i, w := range []float32{140, 170, 82, 130, 120, 80, 116, 230} {
 		d.table.SetColumnWidth(i, w)
 	}
 	d.table.OnSelected = func(id widget.TableCellID) {
@@ -225,7 +198,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 			dialog.ShowInformation("点位结果", strings.Join(lines, "\n"), d.win)
 		}
 	}
-	d.emptyHint = widget.NewLabelWithStyle("暂无读取结果。连接后点击“读取一次”或“开始轮询”；也可先启动本机演示，或导入点表。", fyne.TextAlignCenter, fyne.TextStyle{})
+	d.emptyHint = widget.NewLabelWithStyle("暂无点位数据\n连接 PLC 后读取，或先启动本机演示。", fyne.TextAlignCenter, fyne.TextStyle{})
 	d.allowWrite = widget.NewCheck("允许写入（操作前仍需确认）", func(bool) { d.updateControls() })
 	d.writeValue = entry("123", "一个值或逗号分隔数组")
 	d.writeBtn = widget.NewButtonWithIcon("确认写入…", theme.UploadIcon(), d.confirmWrite)
@@ -236,8 +209,9 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	writeLine := container.NewBorder(nil, nil, container.NewHBox(d.allowWrite, widget.NewLabel("写入值")), d.writeBtn, d.writeValue)
 	status := container.NewVScroll(d.writeStatus)
 	status.SetMinSize(fyne.NewSize(0, 64))
-	bottom := container.NewVBox(widget.NewSeparator(), writeLine, status)
-	return container.NewBorder(container.NewVBox(fields, actions, d.pollingTiming, d.tableInfo, hint), bottom, nil, nil, container.NewStack(d.table, container.NewCenter(d.emptyHint)))
+	bottom := container.NewVBox(widget.NewSeparator(), sectionTitle("03  写入控制 · 二次确认"), writeLine, status)
+	top := container.NewVBox(sectionTitle("02  点位读取"), fields, actions, d.pollingTiming, d.tableInfo, hint, widget.NewSeparator(), d.resultSummary)
+	return container.NewBorder(top, bottom, nil, nil, container.NewStack(d.table, container.NewCenter(d.emptyHint)))
 }
 
 // resultRows 把读数转成表格行，并按点表期望值核对；返回各行核对结论。

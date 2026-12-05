@@ -151,7 +151,7 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.connectionDetails.Selectable = true
 	diagnosticActions := container.NewHBox(check, d.diagnosticsBtn, d.demoBtn, d.stopDemoBtn)
 	details := container.NewBorder(nil, nil, nil, diagnosticActions, d.connectionDetails)
-	return container.NewVBox(line, details, advanced)
+	return container.NewVBox(sectionTitle("01  设备连接"), line, details, advanced)
 }
 
 func (d *Desktop) pointAddressPreview(cfg service.Config) string {

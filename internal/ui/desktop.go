@@ -22,6 +22,9 @@ import (
 )
 
 type Desktop struct {
+	appearance *appearanceControls
+	resultSummary *widget.Label
+	operationMode *widget.Label
 	app                                                                                                      fyne.App
 	win                                                                                                      fyne.Window
 	controller                                                                                               *service.Controller
@@ -68,6 +71,7 @@ type Desktop struct {
 func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Desktop{app: a, controller: c, ctx: ctx, cancel: cancel, packetSelection: -1}
+	d.appearance = newAppearanceControls(a)
 	d.win = a.NewWindow("S7 AI Studio " + version)
 	d.win.SetIcon(icon.Application())
 	d.heading = widget.NewLabelWithStyle("S7 AI Studio  "+version+" · 正式版", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
@@ -87,8 +91,11 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.recordStatus.Truncation = fyne.TextTruncateEllipsis
 	d.recordStatus.Selectable = true
 	d.openRecordBtn = widget.NewButtonWithIcon("打开记录目录", theme.FolderOpenIcon(), d.openRecords)
-	header := container.NewBorder(nil, nil, d.heading, d.activity, d.status)
-	top := container.NewVBox(header, widget.NewSeparator(), d.connectionPanel(), d.connectionError)
+	d.operationMode = widget.NewLabel("只读模式")
+	d.operationMode.Importance = widget.SuccessImportance
+	header := container.NewBorder(nil, nil, d.heading, container.NewHBox(widget.NewLabel("主题"), d.appearance.selector), nil)
+	stateBar := container.NewBorder(nil, nil, d.operationMode, d.activity, d.status)
+	top := container.NewVBox(header, stateBar, widget.NewSeparator(), d.connectionPanel(), d.connectionError)
 	d.updates = newUpdateView(d, version)
 	d.logs = newLogView(d)
 	d.packetTab = container.NewTabItemWithIcon("报文", theme.StorageIcon(), d.packetPanel())
@@ -244,6 +251,11 @@ func (d *Desktop) updateControls() {
 	enable(d.pollBtn, ready && idle && !s.Polling)
 	visible(d.stopPollBtn, s.Polling)
 	enable(d.writeBtn, ready && idle && d.allowWrite.Checked)
+	if d.allowWrite.Checked {
+		setText(d.operationMode, "写入已启用 · 仍需确认", widget.WarningImportance)
+	} else {
+		setText(d.operationMode, "只读模式", widget.SuccessImportance)
+	}
 	enable(d.importBtn, idle)
 	enable(d.clearTableBtn, idle && d.pointTable != nil)
 	enable(d.copyResultBtn, len(d.rows) > 0)
@@ -306,6 +318,7 @@ func (d *Desktop) refresh(s service.Snapshot) {
 	rows, verdicts := d.resultRows(s.Results)
 	d.rows = rows
 	d.table.Refresh()
+	setText(d.resultSummary, resultQualitySummary(s.Results), resultQualityImportance(s.Results))
 	info, infoImportance := d.tableSummary(verdicts)
 	setText(d.tableInfo, info, infoImportance)
 	visible(d.tableInfo, info != "")
