@@ -58,7 +58,7 @@ func newWorkspaceMenu(d *Desktop) *workspaceMenu {
 		fyne.NewMenu("连接", fyne.NewMenuItem("保存连接配置…", d.showSaveProfile), fyne.NewMenuItem("导入连接配置…",d.importProfiles), fyne.NewMenuItem("导出连接配置…",d.exportProfiles), fyne.NewMenuItem("连接配置管理…", d.showProfiles), m.reconnect, fyne.NewMenuItemSeparator(), fyne.NewMenuItem("高级连接配置…", func() { d.showAdvanced() }),
 			action("检查配置", d.configCheckBtn), fyne.NewMenuItem("分阶段通讯诊断…", d.showConnectionDiagnosis), action("查询设备连接数", d.diagnosticsBtn)),
 		fyne.NewMenu("视图", appearance, fyne.NewMenuItem("收藏 / 取消收藏选中点位",d.toggleFavoritePoint), fyne.NewMenuItem("实时趋势…",d.showTrend), fyne.NewMenuItem("历史报文…", func() { openPanel("历史报文", history) })),
-		fyne.NewMenu("工具", action("启动本机演示", d.demoBtn), action("停止演示", d.stopDemoBtn)),
+		fyne.NewMenu("工具", fyne.NewMenuItem("智能诊断（本地规则）…",d.showSmartDiagnosis), action("启动本机演示", d.demoBtn), action("停止演示", d.stopDemoBtn)),
 		fyne.NewMenu("帮助", fyne.NewMenuItem("使用手册", func() { openPanel("S7 AI Studio 帮助手册", helpPanel()) }),
 			fyne.NewMenuItem("软件更新…", func() { openPanel("软件更新", updates) })),
 	)
