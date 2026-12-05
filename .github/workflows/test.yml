@@ -66,3 +66,46 @@ jobs:
             dist/windows-gui/SHA256SUMS.txt
             dist/windows-gui/build-manifest.json
           if-no-files-found: error
+
+  windows7-package:
+    # Windows 7 compatibility SDK is only needed for main-branch release candidates.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pinned Windows 7-compatible Go SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/XTLS/go-win7/releases/download/patched-1.26.7/go-for-win7-windows-amd64.zip'
+          $expected = 'b88e6c1baf285110130e33959a9082f7a81f44202f32767e8ed34b6a7a31dcff'
+          $archive = Join-Path $env:RUNNER_TEMP 'go-for-win7-windows-amd64.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'go-for-win7'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Patched Go SDK SHA-256 mismatch: $actual" }
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination -Force
+          $go = Get-ChildItem -LiteralPath $destination -Filter go.exe -Recurse |
+            Where-Object { Test-Path (Join-Path $_.Directory.Parent.FullName 'src\runtime\os_windows.go') } |
+            Select-Object -First 1
+          if (-not $go) { throw 'Patched Go SDK go.exe was not found' }
+          "WIN7_GO=$($go.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & $go.FullName version
+      - name: Build Windows 7 SP1 x64 compatibility package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Get-Content -LiteralPath 'cmd/s7-ai/main.go' -Raw
+          $version = [regex]::Match($source, '(?m)^var version = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
+          if (-not $version) { throw 'Cannot determine release version' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version $version -Windows7 -GoExecutable "$env:WIN7_GO"
+      - name: Upload Windows 7 compatibility package and checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows7-gui-package
+          path: |
+            dist/windows7-gui/*.zip
+            dist/windows7-gui/SHA256SUMS.txt
+            dist/windows7-gui/build-manifest.json
+          if-no-files-found: error
+          retention-days: 30
