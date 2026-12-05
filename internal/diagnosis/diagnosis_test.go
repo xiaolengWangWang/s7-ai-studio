@@ -38,7 +38,10 @@ func TestAnalyzeTimeoutDoesNotTreatTXAsTimeout(t *testing.T){
 }
 
 func TestAnalyzeUnclassifiedErrorAndConnectionLoss(t *testing.T){
-	s:=service.Snapshot{State:"error",LastError:"unexpected driver error",Packets:[]device.Event{{Dir:device.DirRX,Status:device.StatusConnectionError,Operation:"READ"}}}
-	got:=Analyze(s);codes:=map[string]bool{};for _,f:=range got{codes[f.Code]=true}
-	if !codes["connection-loss"]||!codes["unclassified-error"]{t.Fatalf("%+v",got)}
+	connection:=service.Snapshot{State:"error",Packets:[]device.Event{{Dir:device.DirRX,Status:device.StatusConnectionError,Operation:"READ"}}}
+	got:=Analyze(connection);found:=false;for _,f:=range got{if f.Code=="connection-loss"{found=true}}
+	if !found{t.Fatalf("connection loss missing: %+v",got)}
+	unknown:=service.Snapshot{State:"error",LastError:"unexpected driver error"}
+	got=Analyze(unknown);found=false;for _,f:=range got{if f.Code=="unclassified-error"{found=true}}
+	if !found{t.Fatalf("unclassified error missing: %+v",got)}
 }
