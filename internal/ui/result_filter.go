@@ -46,6 +46,6 @@ func(d *Desktop) toggleFavoritePoint(){
 	if d.favoritePoints==nil{d.favoritePoints=make(map[string]bool)}
 	key:=favoriteAddressKey(r.Address)
 	if d.favoritePoints[key]{delete(d.favoritePoints,key)}else{d.favoritePoints[key]=true}
-	if d.favoriteKey!=""{_ = storeFavoritePoints(d.app.Preferences(),d.favoriteKey,d.favoritePoints)}
+	if d.favoriteKey!=""{if err:=storeFavoritePoints(d.app.Preferences(),d.favoriteKey,d.favoritePoints);err!=nil{dialog.ShowError(err,d.win)}}
 	d.refreshResultFilter()
 }

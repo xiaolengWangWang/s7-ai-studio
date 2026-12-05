@@ -36,3 +36,9 @@ func TestAnalyzeTimeoutDoesNotTreatTXAsTimeout(t *testing.T){
 	got:=Analyze(s)
 	for _,f:=range got{if f.Code=="request-timeout"{t.Fatal("TX timeout should not be counted as response timeout")}}
 }
+
+func TestAnalyzeUnclassifiedErrorAndConnectionLoss(t *testing.T){
+	s:=service.Snapshot{State:"error",LastError:"unexpected driver error",Packets:[]device.Event{{Dir:device.DirRX,Status:device.StatusConnectionError,Operation:"READ"}}}
+	got:=Analyze(s);codes:=map[string]bool{};for _,f:=range got{codes[f.Code]=true}
+	if !codes["connection-loss"]||!codes["unclassified-error"]{t.Fatalf("%+v",got)}
+}

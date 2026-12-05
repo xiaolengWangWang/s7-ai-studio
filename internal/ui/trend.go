@@ -108,8 +108,12 @@ func trendStats(samples []trendSample)(lo,hi,mean float64,n int){
 	return
 }
 func trendCompatible(t *trendBuffer,anchor device.Address)[]device.Address{
+	// Do not infer engineering-unit equivalence when the point table did not
+	// supply units. Unknown is not the same as a confirmed shared unit.
+	unit:=t.units[anchor]
+	if unit==""{return []device.Address{anchor}}
 	var out []device.Address
-	for _,a:=range t.order{if a.Type==anchor.Type&&t.units[a]==t.units[anchor]{out=append(out,a)}}
+	for _,a:=range t.order{if a.Type==anchor.Type&&t.units[a]==unit{out=append(out,a)}}
 	return out
 }
 func trendSelected(t *trendBuffer,selected []string,labels map[string]device.Address)[]device.Address{
@@ -195,7 +199,7 @@ func(d *Desktop) showTrendBuffer(t *trendBuffer,live bool,source string){
 		checks.Options=options;checks.Refresh();if len(options)>0{checks.SetSelected([]string{options[0]})};refresh()
 	}
 	anchor.OnChanged=func(string){updateCompatible()}
-	checks.OnChanged=func([]string){refresh()}
+	checks.OnChanged=func(selected []string){if len(selected)>maxTrendOverlay{checks.SetSelected(selected[:maxTrendOverlay])};refresh()}
 	pause.OnChanged=func(bool){refresh()}
 	updateCompatible()
 	export:=widget.NewButton("导出所选 CSV…",func(){

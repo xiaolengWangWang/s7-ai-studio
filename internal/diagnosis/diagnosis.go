@@ -54,10 +54,15 @@ func Analyze(s service.Snapshot)[]Finding{
 			add(&out,seen,Finding{Code:"pdu-evidence",Severity:"INFO",Confidence:"LOW",Title:"S7 PDU 协商证据不完整",Evidence:[]string{d.PDU.Evidence},Advice:[]string{"当前驱动未提供完整 PDU 响应字段；不能推断协商失败。"}})
 		}
 	}
-	timeouts:=0
+	timeouts,connectionErrors,parseErrors:=0,0,0
 	for _,p:=range s.Packets{
-		if p.Dir==device.DirRX&&p.Status==device.StatusTimeout&&(p.Operation=="READ"||p.Operation=="WRITE"){timeouts++}
+		if p.Dir!=device.DirRX{continue}
+		if p.Operation=="READ"||p.Operation=="WRITE"{
+			switch p.Status{case device.StatusTimeout:timeouts++;case device.StatusConnectionError:connectionErrors++;case device.StatusParseError:parseErrors++}
+		}
 	}
+	if connectionErrors>0{add(&out,seen,Finding{Code:"connection-loss",Severity:"HIGH",Confidence:"HIGH",Title:"S7 会话在请求期间中断",Evidence:[]string{fmt.Sprintf("当前报文缓存中有 %d 条连接异常响应。",connectionErrors),s.LastError},Advice:[]string{"检查 PLC 与客户端之间的链路是否重置或中断。","核对交换机端口、网关会话超时及 PLC 通信连接资源。","自动重连只恢复只读轮询；控制指令必须由操作人员重新确认。"}})}
+	if parseErrors>0{add(&out,seen,Finding{Code:"response-parse",Severity:"MEDIUM",Confidence:"HIGH",Title:"S7 响应报文解析失败",Evidence:[]string{fmt.Sprintf("当前报文缓存中有 %d 条解析异常响应。",parseErrors)},Advice:[]string{"在报文页核对 TPKT / COTP / S7 声明长度与实际接收字节。","检查中间网关是否修改、截断或拼接报文。"}})}
 	if timeouts>0{
 		add(&out,seen,Finding{Code:"request-timeout",Severity:"HIGH",Confidence:"HIGH",Title:"S7 请求存在响应超时",Evidence:[]string{fmt.Sprintf("当前实时报文缓存中有 %d 条读写响应超时。",timeouts),s.LastError},Advice:[]string{"检查 PLC CPU 负载、通信连接资源及网络丢包。","降低单批读取点数或适当延长超时，再进行单点对照。","区分 PLC 未响应、网络丢包与驱动等待超时；不要自动重发写入。"}})
 	}
@@ -111,6 +116,9 @@ func Analyze(s service.Snapshot)[]Finding{
 	}
 	if s.RecordError!=""||s.Dropped>0{
 		add(&out,seen,Finding{Code:"record-incomplete",Severity:"MEDIUM",Confidence:"HIGH",Title:"本机会话记录可能不完整",Evidence:[]string{s.RecordError,fmt.Sprintf("丢弃报文计数：%d",s.Dropped)},Advice:[]string{"检查磁盘空间、记录目录权限及 SQLite 文件状态。","处理记录异常前，避免将本地归档视为完整抓包证据。"}})
+	}
+	if s.LastError!=""&&!seen["tcp-connect"]&&!seen["cotp-tsap"]&&!seen["s7-pdu"]&&!seen["request-timeout"]&&!seen["connection-loss"]&&!seen["point-quality"]{
+		add(&out,seen,Finding{Code:"unclassified-error",Severity:"MEDIUM",Confidence:"LOW",Title:"检测到尚未分类的通讯错误",Evidence:[]string{s.LastError},Advice:[]string{"查看对应请求 ID 的 TX / RX 报文与时间线。","结合 PLC 诊断缓冲区和现场网络抓包进一步确认；不要仅凭单条错误文本推断根因。"}})
 	}
 	if len(out)==0{
 		title:="当前证据未发现明确异常"
