@@ -173,6 +173,7 @@ func Test64KiBPageDatabaseRotatesWithin50MB(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
+	waitForArchiveIdle(t, filepath.Dir(path))
 	files, err := r.Files()
 	if err != nil || len(files) < 2 {
 		t.Fatalf("non-default page database did not rotate: %v, %v", files, err)
@@ -217,6 +218,7 @@ func TestQueuedPacketsSurviveRotationAndClose(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
+	waitForArchiveIdle(t, filepath.Dir(path))
 	if dropped := r.Dropped.Load(); dropped != 0 {
 		t.Fatalf("文件切换不能丢失待写报文：%d", dropped)
 	}
@@ -279,6 +281,7 @@ func TestConcurrentRecordersRotateWithoutOverwritingFiles(t *testing.T) {
 	wg.Wait()
 	first.Close()
 	second.Close()
+	waitForArchiveIdle(t, filepath.Dir(path))
 	files, err := first.Files()
 	if err != nil || len(files) < 2 {
 		t.Fatalf("未切换文件：%v %v", files, err)

@@ -109,6 +109,7 @@ type Recorder struct {
 	closeOnce sync.Once
 	closeErr  error
 	writeErr  error        // only the writer sets this; Close reads it after done
+	registered bool        // root writer registry membership
 	Dropped   atomic.Int64 // 缓冲满或写入失败而丢掉的记录数，状态栏会提示
 	running   sync.Map     // 本进程里开始了、还没结束的会话 ID
 }
@@ -147,7 +148,7 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 	}
 	if len(files) > 0 {
 		latest := files[len(files)-1]
-		if strings.HasSuffix(latest, ".gz") {
+		if strings.HasSuffix(latest, ".gz") || archiveInProgress(latest) {
 			r.path, err = r.reserveFile()
 			if err != nil { return nil, fmt.Errorf("创建报文数据库失败：%w", err) }
 		} else { r.path = latest }
@@ -175,6 +176,8 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 		if r.db != nil { _ = r.db.Close() }
 		return nil, fmt.Errorf("打开报文数据库 %s 失败：%w", path, err)
 	}
+	registerRecorder(r.root)
+	r.registered = true
 	go r.loop()
 	return r, nil
 }
@@ -519,6 +522,13 @@ func (r *Recorder) Close() error {
 		}
 		closeErrors = append(closeErrors, r.writeErr)
 		r.closeErr = errors.Join(closeErrors...)
+		if r.registered {
+			last := unregisterRecorder(r.root)
+			r.registered = false
+			if last && r.closeErr == nil {
+				r.archiveInactiveVolumes()
+			}
+		}
 	})
 	return r.closeErr
 }

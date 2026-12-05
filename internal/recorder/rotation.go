@@ -65,6 +65,56 @@ func nextSessionID() (int64, error) {
 	return id, nil
 }
 
+var recorderRegistry = struct {
+	sync.Mutex
+	active map[string]int
+}{active: make(map[string]int)}
+
+func recorderRootKey(root string) string {
+	absolute, err := filepath.Abs(root)
+	if err == nil { root = absolute }
+	return filepath.Clean(root)
+}
+
+func registerRecorder(root string) {
+	key := recorderRootKey(root)
+	recorderRegistry.Lock()
+	recorderRegistry.active[key]++
+	recorderRegistry.Unlock()
+}
+
+func unregisterRecorder(root string) bool {
+	key := recorderRootKey(root)
+	recorderRegistry.Lock()
+	defer recorderRegistry.Unlock()
+	if recorderRegistry.active[key] > 1 {
+		recorderRegistry.active[key]--
+		return false
+	}
+	delete(recorderRegistry.active, key)
+	return true
+}
+
+func activeRecorderCount(root string) int {
+	key := recorderRootKey(root)
+	recorderRegistry.Lock()
+	defer recorderRegistry.Unlock()
+	return recorderRegistry.active[key]
+}
+
+// archiveInactiveVolumes compresses older, fully closed volumes after the last
+// writer closes. The newest volume remains the append target on the next open.
+func (r *Recorder) archiveInactiveVolumes() {
+	files, err := r.Files()
+	if err != nil || len(files) < 2 { return }
+	for _, path := range files[:len(files)-1] {
+		if strings.HasSuffix(path, ".gz") { continue }
+		if err := markArchiveInProgress(path); err == nil {
+			go r.archiveAndPruneAsync(path)
+		}
+	}
+}
+
 // Path is the file currently receiving records, which changes at rotation.
 func (r *Recorder) Path() string {
 	r.dbMu.RLock()
@@ -150,12 +200,11 @@ func (r *Recorder) Files() ([]string, error) {
 		if entry.IsDir() { continue }
 		path := filepath.Join(filepath.Dir(r.root), entry.Name())
 		compressed := strings.HasSuffix(path, ".gz")
-		if !compressed && archiveInProgress(path) { continue }
 		index, ok := r.fileIndex(path)
 		if !ok { continue }
 		old := byIndex[index]
-		// Once a verified archive exists, prefer it. Reopening the source .db
-		// could race with cleanup or continue writing into an archived volume.
+		// Prefer a completed archive, but keep the source visible while another
+		// Recorder may still need to copy its session metadata.
 		if old == "" || (compressed && !strings.HasSuffix(old, ".gz")) { byIndex[index] = path }
 	}
 	files := make([]string, 0, len(byIndex))
@@ -228,9 +277,8 @@ func (r *Recorder) rotateLocked() error {
 		if _, err := old.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil { closeErr = errors.Join(closeErr, err) }
 		closeErr = errors.Join(closeErr, old.Close())
 	}
-	if closeErr == nil {
-		// Publish the marker before starting the goroutine so another process
-		// cannot reopen the source between rotation and archive startup.
+	if closeErr == nil && activeRecorderCount(r.root) == 1 {
+		// Do not compress a volume while another Recorder can still be writing it.
 		if err := markArchiveInProgress(oldPath); err == nil {
 			go r.archiveAndPruneAsync(oldPath)
 		}
