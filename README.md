@@ -1,10 +1,17 @@
 # S7 AI Studio
 
-为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。当前产品版本为 `v1.5.0`，采用 SQLite 统一数据库规范 `v1.6.0`。
+为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。当前产品版本为 `v1.6.0`，采用 SQLite 统一数据库规范 `v1.6.0`。
 
 当前入口为 `s7-ai`、`s7-cli` 和 `s7-sim`。Web、AI 工具集、OPC UA、PPI、S5 和其他平台安装包属于后续阶段；选择型号档案不代表实机认证。
 
-## v1.5.0（正式发版）
+## v1.6.0
+
+- 双击有效点位行打开控制弹窗，执行写入前须确认，写入后执行回读验证。
+- 新增十套柔色主题，支持明暗变体并保存选择。
+
+详见 [v1.6.0 发布说明](docs/releases/v1.6.0.md)。
+
+## v1.5.0
 
 本版本按《工业调试工具系列 SQLite 统一数据库设计报告 v1.6》实施 S7 记录库改造。**数据库规范版本为 v1.6.0，桌面应用产品版本为 v1.5.0**。
 
@@ -62,7 +69,7 @@ v1.5.0 验收流程分别构建 Windows 10/11 x64 标准绿色包和 Windows 7 S
 本机构建（需要 Go 和 Windows x64 MinGW）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.5.0 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
+powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.6.0 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
 ```
 
 产物位于 `dist/windows-gui/`，包括绿色 ZIP、SHA-256 校验和与构建清单。
