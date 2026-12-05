@@ -139,7 +139,7 @@ func TestFTSMigrationRebuildsLegacyEventsAndMaintainsIndex(t *testing.T) {
 	if err != nil || len(found) != 1 || found[0].Detail != "历史日志迁移关键字" {
 		t.Fatalf("legacy events were not rebuilt into FTS: %+v %v", found, err)
 	}
-	if err := r.Log(1, Event{Kind: EventReadFail, Detail: "新增触发器检索关键字"}); err != nil { t.Fatal(err) }
+	if err := r.Log(1, Event{Time: time.UnixMilli(2000), Kind: EventReadFail, Detail: "新增触发器检索关键字"}); err != nil { t.Fatal(err) }
 	found, err = r.SearchEventsFTS(context.Background(), 1, "触发器检索", 10)
 	if err != nil || len(found) != 1 { t.Fatalf("FTS insert trigger failed: %+v %v", found, err) }
 	if err := r.Prune(time.UnixMilli(10_000)); err != nil { t.Fatal(err) }
