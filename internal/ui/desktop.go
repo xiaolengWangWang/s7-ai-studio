@@ -271,15 +271,15 @@ func (d *Desktop) updateControls() {
 	ready := s.State == "connected"
 	idle := d.busy == 0 && !d.updates.restarting
 	enable(d.connectBtn, idle)
-	enable(d.disconnectBtn, s.State == "connecting" || ready || s.State == "error")
+	enable(d.disconnectBtn, s.State == "connecting" || ready || s.State == "error" || s.Reconnecting)
 	enable(d.diagnosticsBtn, ready && idle)
 	visible(d.demoBtn, s.DemoTarget == "")
 	enable(d.demoBtn, idle && s.DemoTarget == "")
 	visible(d.stopDemoBtn, s.DemoTarget != "")
 	enable(d.readBtn, ready && idle)
-	visible(d.pollBtn, !s.Polling)
-	enable(d.pollBtn, ready && idle && !s.Polling)
-	visible(d.stopPollBtn, s.Polling)
+	visible(d.pollBtn, !s.Polling && !s.Reconnecting)
+	enable(d.pollBtn, ready && idle && !s.Polling && !s.Reconnecting)
+	visible(d.stopPollBtn, s.Polling || s.Reconnecting)
 	d.refreshControlActions(ready, idle)
 	if d.allowWrite.Checked {
 		setText(d.operationMode, "写入已启用 · 仍需确认", widget.WarningImportance)
@@ -347,7 +347,9 @@ func (d *Desktop) refresh(s service.Snapshot) {
 	if s.DemoTarget != "" {
 		text += "  · 本机演示（合成协议对端）"
 	}
-	if s.Polling {
+	if s.Reconnecting {
+		text += "  · 自动重连中"
+	} else if s.Polling {
 		text += "  · 轮询中"
 	}
 	setText(d.status, text, stateImportance[s.State])

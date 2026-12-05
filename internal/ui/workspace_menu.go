@@ -12,6 +12,7 @@ type workspaceMenu struct {
 	main *fyne.MainMenu
 	buttons map[*fyne.MenuItem]*widget.Button
 	themes map[*fyne.MenuItem]string
+	reconnect *fyne.MenuItem
 }
 
 func settingsDialogSize(parent fyne.Size, width, height float32) fyne.Size {
@@ -47,10 +48,14 @@ func newWorkspaceMenu(d *Desktop) *workspaceMenu {
 	}
 	appearance := fyne.NewMenuItem("界面主题", nil)
 	appearance.ChildMenu = fyne.NewMenu("界面主题", themes...)
+	m.reconnect = fyne.NewMenuItem("轮询断线自动重连",func(){
+		d.controller.SetAutoReconnect(!d.controller.Snapshot().AutoReconnect)
+		d.refresh(d.controller.Snapshot())
+	})
 	m.main = fyne.NewMainMenu(
 		fyne.NewMenu("文件", fyne.NewMenuItem("新建设备工作区…", d.openDeviceWorkspace), fyne.NewMenuItemSeparator(), action("导入点表…", d.importBtn), action("复制结果", d.copyResultBtn),
 			action("清除点表", d.clearTableBtn), fyne.NewMenuItemSeparator(), action("打开记录目录", d.openRecordBtn)),
-		fyne.NewMenu("连接", fyne.NewMenuItem("保存连接配置…", d.showSaveProfile), fyne.NewMenuItem("连接配置管理…", d.showProfiles), fyne.NewMenuItemSeparator(), fyne.NewMenuItem("高级连接配置…", func() { d.showAdvanced() }),
+		fyne.NewMenu("连接", fyne.NewMenuItem("保存连接配置…", d.showSaveProfile), fyne.NewMenuItem("连接配置管理…", d.showProfiles), m.reconnect, fyne.NewMenuItemSeparator(), fyne.NewMenuItem("高级连接配置…", func() { d.showAdvanced() }),
 			action("检查配置", d.configCheckBtn), action("查询设备连接数", d.diagnosticsBtn)),
 		fyne.NewMenu("视图", appearance, fyne.NewMenuItem("历史报文…", func() { openPanel("历史报文", history) })),
 		fyne.NewMenu("工具", action("启动本机演示", d.demoBtn), action("停止演示", d.stopDemoBtn)),
@@ -62,6 +67,10 @@ func newWorkspaceMenu(d *Desktop) *workspaceMenu {
 
 func (m *workspaceMenu) refresh(d *Desktop) {
 	changed := false
+	if m.reconnect != nil && m.reconnect.Checked != d.snapshot.AutoReconnect {
+		m.reconnect.Checked=d.snapshot.AutoReconnect
+		changed=true
+	}
 	for item, b := range m.buttons {
 		disabled := b.Disabled() || !b.Visible()
 		if item.Disabled != disabled {

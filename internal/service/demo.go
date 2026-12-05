@@ -63,6 +63,7 @@ func (c *Controller) StopDemo() error {
 	target := c.snap.DemoTarget
 	var s *session
 	if srv != nil && c.snap.Target == target {
+		c.cancelRecoveryLocked()
 		s = c.detachLocked("disconnected")
 	}
 	c.demo = nil

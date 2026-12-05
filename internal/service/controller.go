@@ -19,6 +19,7 @@ type Options struct {
 	Dial      func(context.Context, string, s7.Options) (device.Driver, error)
 }
 type Snapshot struct {
+	AutoReconnect, Reconnecting bool
 	ControlVerification *ControlVerification
 	Revision, Generation                                                           uint64
 	State, Target, Family, DemoTarget, LastError, RecordDir, RecordError, Readback string
@@ -50,6 +51,7 @@ type session struct {
 	pollTimingSeq uint64
 }
 type Controller struct {
+	pollRecovery *pollRecovery
 	mu          sync.Mutex
 	ops         sync.WaitGroup
 	closed      bool
@@ -213,6 +215,7 @@ func (c *Controller) Disconnect() error {
 	}
 	defer c.ops.Done()
 	c.mu.Lock()
+	c.cancelRecoveryLocked()
 	c.logLocked(LogInfo, LogConnection, "已断开连接", "SESSION_END", device.Event{})
 	s := c.detachLocked("disconnected")
 	c.mu.Unlock()
@@ -220,6 +223,10 @@ func (c *Controller) Disconnect() error {
 	return nil
 }
 func (c *Controller) Connect(ctx context.Context, cfg Config) error {
+	return c.connect(ctx,cfg,nil)
+}
+
+func (c *Controller) connect(ctx context.Context, cfg Config, recovery *pollRecovery) error {
 	p, o, e := cfg.validate()
 	if e != nil {
 		return e
@@ -233,6 +240,12 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 		c.mu.Unlock()
 		return errors.New("程序已关闭")
 	}
+	if recovery == nil {
+		c.cancelRecoveryLocked()
+	} else if c.pollRecovery != recovery || !c.snap.AutoReconnect || recovery.wait.Err() != nil || c.snap.State != "error" {
+		c.mu.Unlock()
+		return context.Canceled
+	}
 	old := c.detachLocked("connecting")
 	sctx, cancel := context.WithCancel(ctx)
 	s := &session{ctx: sctx, cancel: cancel, gate: make(chan struct{}, 1), cfg: cfg, p: p}
@@ -244,6 +257,7 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 		c.recordErrorLocked(e)
 	}
 	c.s = s
+	if recovery != nil { recovery.attempt = s }
 	c.snap.Target = cfg.Target
 	c.snap.Family = p.Family
 	c.snap.LastError = ""
@@ -334,6 +348,13 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 		}
 		return context.Canceled
 	}
+	if recovery != nil && (c.pollRecovery != recovery || recovery.wait.Err() != nil) {
+		c.detachLocked("disconnected")
+		c.mu.Unlock()
+		if d != nil { d.Close() }
+		c.end(s)
+		return context.Canceled
+	}
 	if e != nil {
 		c.snap.State = "error"
 		hint := "未记录到 S7 握手。请核对 IP、端口和网络连通性。"
@@ -416,6 +437,7 @@ func (c *Controller) Close() error {
 	c.once.Do(func() {
 		c.mu.Lock()
 		c.closed = true
+		c.cancelRecoveryLocked()
 		s := c.detachLocked("closed")
 		demo, done := c.demo, c.demoDone
 		c.demo = nil
