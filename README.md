@@ -1,12 +1,12 @@
 # S7 AI Studio
 
-为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.5.0` 正在进行 SQLite 统一数据库 v1.6.0 改造与跨平台验收，尚未正式发布。
+为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。当前产品版本为 `v1.5.0`，采用 SQLite 统一数据库规范 `v1.6.0`。
 
 当前入口为 `s7-ai`、`s7-cli` 和 `s7-sim`。Web、AI 工具集、OPC UA、PPI、S5 和其他平台安装包属于后续阶段；选择型号档案不代表实机认证。
 
-## v1.5.0（开发 / Release 验收中）
+## v1.5.0（正式发版）
 
-本阶段按《工业调试工具系列 SQLite 统一数据库设计报告 v1.6》实施 S7 记录库改造。**数据库规范版本为 v1.6.0，桌面应用产品版本为 v1.5.0**；正式 Release 尚未发布。
+本版本按《工业调试工具系列 SQLite 统一数据库设计报告 v1.6》实施 S7 记录库改造。**数据库规范版本为 v1.6.0，桌面应用产品版本为 v1.5.0**。
 
 - **统一驱动与连接池：** 使用 `modernc.org/sqlite v1.60.1`，单写连接、有界只读池，启用 WAL、外键和 busy_timeout。
 - **可靠写入：** `Enqueue` 明确区分接收、队满和关闭；提供 accepted / committed / rejected / uncommitted 计数，支持有限 SQLITE_BUSY / SQLITE_LOCKED 重试，并准确核算容量不足时拆批后的已提交数量。
@@ -15,7 +15,7 @@
 - **AI 诊断包：** 生成有大小上限的本地 `.ai.json`；默认隐藏设备地址和原始载荷，显式选择后才包含敏感证据。
 - **跨平台验收：** CI 覆盖 Windows、macOS、Linux；另有 Windows 7 兼容工具链构建检查。Windows 7 真机 GUI、SQLite 和通讯验证仍需现场验收。
 
-实施明细及 S7 专项差异见 [SQLite v1.6.0 实施记录](docs/sqlite-unified-v1.6.0-implementation.md)。本 PR 尚未合并，不应作为正式 Release 使用。
+实施明细及 S7 专项差异见 [SQLite v1.6.0 实施记录](docs/sqlite-unified-v1.6.0-implementation.md)。正式安装包、发布说明与 SHA-256 校验值以 [GitHub Release](https://github.com/xiaolengWangWang/s7-ai-studio/releases) 页面为准。
 
 ## v1.4.0
 
