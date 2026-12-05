@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"s7-ai-studio/internal/device"
 	"s7-ai-studio/internal/service"
+	"s7-ai-studio/internal/s7"
 	"slices"
 	"strings"
 )
@@ -303,6 +304,12 @@ func packetText(e device.Event) string {
 			if e.Operation == "READ" && e.Dir == device.DirRX && r.Error == "" && r.Quality == "GOOD" {
 				writeReadInterpretations(&out, target, r.Value.Raw)
 			}
+		}
+	}
+	if len(raw)>0 {
+		out.WriteString("\n协议字段解析（偏移从 0 开始）\n")
+		for _, field := range s7.InspectFrame(raw) {
+			fmt.Fprintf(&out,"[%04X +%d] %s：%s\n",field.Offset,field.Length,field.Name,field.Value)
 		}
 	}
 	fmt.Fprintf(&out, "\n真实报文字节（%d bytes）\n%s", len(raw), hex.Dump(raw))

@@ -19,6 +19,7 @@ type Options struct {
 	Dial      func(context.Context, string, s7.Options) (device.Driver, error)
 }
 type Snapshot struct {
+	ConnectionDiagnosis ConnectionDiagnosis
 	AutoReconnect, Reconnecting bool
 	ControlVerification *ControlVerification
 	Revision, Generation                                                           uint64
@@ -189,6 +190,7 @@ func (c *Controller) detachLocked(state string) *session {
 	c.stopPollLocked()
 	c.s = nil
 	c.snap.Generation++
+	c.snap.ConnectionDiagnosis = ConnectionDiagnosis{}
 	c.snap.ControlVerification = nil
 	c.snap.State = state
 	c.snap.Connection = ConnectionInfo{}
@@ -268,6 +270,7 @@ func (c *Controller) connect(ctx context.Context, cfg Config, recovery *pollReco
 	c.snap.PollingTiming = PollingTiming{}
 	c.pollSamples = nil
 	connection := connectionInfo(cfg, p, o)
+	c.snap.ConnectionDiagnosis = newConnectionDiagnosis(cfg, connection, c.snap.Generation)
 	c.logLocked(LogInfo, LogConnection, fmt.Sprintf("正在连接 %s · %s · %s · 超时 %s",
 		cfg.Target, p.Family, connection.endpoint(), cfg.Timeout), "CONNECT_CONFIG", device.Event{})
 	c.mu.Unlock()
@@ -285,6 +288,7 @@ func (c *Controller) connect(ctx context.Context, cfg Config, recovery *pollReco
 			return
 		}
 		packet := event.Clone()
+		c.snap.ConnectionDiagnosis.observe(event)
 		if event.Dir == device.DirTX && handshakeStage(event.Operation) != "" {
 			connectionStage = event.Operation
 		}
@@ -356,6 +360,7 @@ func (c *Controller) connect(ctx context.Context, cfg Config, recovery *pollReco
 		return context.Canceled
 	}
 	if e != nil {
+		c.snap.ConnectionDiagnosis.finish(e,0)
 		c.snap.State = "error"
 		hint := "未记录到 S7 握手。请核对 IP、端口和网络连通性。"
 		switch connectionStage {
@@ -377,6 +382,7 @@ func (c *Controller) connect(ctx context.Context, cfg Config, recovery *pollReco
 	s.d = d
 	c.snap.State = "connected"
 	connection.PDULength = d.Capabilities().PDULength
+	c.snap.ConnectionDiagnosis.finish(nil,connection.PDULength)
 	c.snap.Connection = connection
 	c.logLocked(LogInfo, LogConnection, fmt.Sprintf("已连接 %s · 协商 PDU %d 字节", cfg.Target, connection.PDULength), recorder.EventConnect, device.Event{})
 	c.mu.Unlock()
