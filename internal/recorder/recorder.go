@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"path/filepath"
+	"strings"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -679,6 +680,39 @@ func (r *Recorder) events(session int64, limit int) ([]Event, error) {
 	return out, rows.Err()
 }
 
+// SearchEventsFTS searches the local event-detail index; it never contacts a PLC.
+func (r *Recorder) SearchEventsFTS(ctx context.Context, session int64, keyword string, limit int) ([]Event, error) {
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" { return nil, errors.New("全文检索关键词不能为空") }
+	if len(keyword) > 256 { return nil, errors.New("全文检索关键词不能超过 256 字节") }
+	if limit <= 0 { limit = 50 }; if limit > 200 { limit = 200 }
+	r.dbMu.RLock()
+	defer r.dbMu.RUnlock()
+	db := r.reader()
+	columns, err := databaseColumns(db, "events")
+	if err != nil { return nil, err }
+	optional := func(name, fallback string) string { if columns[name] { return "e."+name }; return fallback }
+	txExpr, rxExpr := optional("tx", "NULL"), optional("rx", "NULL")
+	from := "events_fts f JOIN events e ON e.id=f.rowid"
+	if tableExists(db, "event_payloads") {
+		from += " LEFT JOIN event_payloads ep ON ep.event_id=e.id"
+		if columns["tx"] { txExpr = "COALESCE(ep.tx_bytes,e.tx)" } else { txExpr = "ep.tx_bytes" }
+		if columns["rx"] { rxExpr = "COALESCE(ep.rx_bytes,e.rx)" } else { rxExpr = "ep.rx_bytes" }
+	}
+	query := `SELECT e.time, e.kind, e.detail, ` + optional("window", "0") + `, ` + optional("analysis", "''") + `, ` + txExpr + `, ` + rxExpr + `, ` + optional("data_codec", "0") + ` FROM ` + from + ` WHERE e.session_id=? AND events_fts MATCH ? ORDER BY e.id DESC LIMIT ?`
+	rows, err := db.QueryContext(ctx, query, session, keyword, limit)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event; var stamp int64; var stored storedEvent; var detail, analysis []byte
+		if err := rows.Scan(&stamp, &e.Kind, &detail, &e.Window, &analysis, &stored.tx, &stored.rx, &stored.codec); err != nil { return nil, err }
+		stored.detail, stored.analysis = detail, analysis
+		if err := restoreEvent(&e, stored); err != nil { return nil, err }
+		e.Time = time.UnixMilli(stamp); out = append(out, e)
+	}
+	return out, rows.Err()
+}
 // Session 是一次连接的概况。
 type Session struct {
 	ID          int64
