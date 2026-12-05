@@ -130,8 +130,9 @@ func TestDailyOpenStartsNewDayFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
 	if got := filepath.Base(r.Path()); got != "packets-20261011-001.sqlite3" {
 		t.Fatalf("隔天打开应新建当天的文件，得到 %s", got)
 	}
+	if err := r.Close(); err != nil { t.Fatal(err) }
+	waitForArchiveIdle(t, dir)
 }
