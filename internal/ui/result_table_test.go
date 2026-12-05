@@ -181,3 +181,22 @@ func TestResultTableDoesNotOpenWhenSecondClickHitsHeaderOrBlankArea(t *testing.T
 		})
 	}
 }
+
+
+func TestSecondaryClickInterruptsDoubleClickSequence(t *testing.T) {
+	table := newHitTestResultTable(t)
+	opened := false
+	table.onDoubleClick = func(int) { opened = true }
+	position := fyne.NewPos(10, 25)
+
+	tapResultTableAt(table, position)
+	table.MouseDown(&desktopdriver.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: position},
+		Button:     desktopdriver.MouseButtonSecondary,
+	})
+	tapResultTableAt(table, position)
+
+	if opened {
+		t.Fatal("a primary click after a secondary click was treated as a double-click")
+	}
+}
