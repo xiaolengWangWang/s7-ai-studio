@@ -810,7 +810,7 @@ func (r *Recorder) SearchEventsFTS(ctx context.Context, session int64, keyword s
 		if columns["tx"] { txExpr = "COALESCE(ep.tx_bytes,e.tx)" } else { txExpr = "ep.tx_bytes" }
 		if columns["rx"] { rxExpr = "COALESCE(ep.rx_bytes,e.rx)" } else { rxExpr = "ep.rx_bytes" }
 	}
-	query := `SELECT e.time, e.kind, e.detail, ` + optional("window", "0") + `, ` + optional("analysis", "''") + `, ` + txExpr + `, ` + rxExpr + `, ` + optional("data_codec", "0") + ` FROM ` + from + ` WHERE e.session_id=? AND f MATCH ? ORDER BY e.id DESC LIMIT ?`
+	query := `SELECT e.time, e.kind, e.detail, ` + optional("window", "0") + `, ` + optional("analysis", "''") + `, ` + txExpr + `, ` + rxExpr + `, ` + optional("data_codec", "0") + ` FROM ` + from + ` WHERE e.session_id=? AND events_fts MATCH ? ORDER BY e.id DESC LIMIT ?`
 	rows, err := db.QueryContext(ctx, query, session, keyword, limit)
 	if err != nil { return nil, err }
 	defer rows.Close()
