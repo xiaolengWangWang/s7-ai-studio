@@ -385,6 +385,7 @@ func Snapshot(path, dst string) error {
 	if err != nil { return err }
 	tmpPath := tmp.Name()
 	if err := tmp.Close(); err != nil { _ = os.Remove(tmpPath); return err }
+	if err := os.Remove(tmpPath); err != nil { return err }
 	defer os.Remove(tmpPath)
 	db, err := sql.Open(driverName, snapshotDSN(path))
 	if err != nil { return err }
@@ -394,7 +395,7 @@ func Snapshot(path, dst string) error {
 	if err == nil { err = closeErr }
 	if err != nil { return err }
 	if !validSQLiteFile(tmpPath) { return errors.New("VACUUM INTO 生成的快照不是有效 SQLite 数据库") }
-	check, err := sql.Open(driverName, "file:"+filepath.ToSlash(tmpPath)+"?mode=ro")
+	check, err := sql.Open(driverName, readDSN(tmpPath))
 	if err != nil { return err }
 	var integrity string
 	err = check.QueryRow("PRAGMA integrity_check").Scan(&integrity)
