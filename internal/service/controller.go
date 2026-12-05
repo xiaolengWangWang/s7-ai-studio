@@ -19,6 +19,7 @@ type Options struct {
 	Dial      func(context.Context, string, s7.Options) (device.Driver, error)
 }
 type Snapshot struct {
+	ControlVerification *ControlVerification
 	Revision, Generation                                                           uint64
 	State, Target, Family, DemoTarget, LastError, RecordDir, RecordError, Readback string
 	Polling                                                                        bool
@@ -131,6 +132,11 @@ func (c *Controller) Snapshot() Snapshot {
 		e := device.Event{Results: []device.EventResult{{Read: &r}}}
 		s.Results[i] = *e.Clone().Results[0].Read
 	}
+	if s.ControlVerification != nil {
+		r := *s.ControlVerification
+		r.Samples = append([]VerificationSample(nil), r.Samples...)
+		s.ControlVerification = &r
+	}
 	if s.WriteResult != nil {
 		r := *s.WriteResult
 		r.Segments = append([]device.WriteSegment(nil), r.Segments...)
@@ -181,6 +187,7 @@ func (c *Controller) detachLocked(state string) *session {
 	c.stopPollLocked()
 	c.s = nil
 	c.snap.Generation++
+	c.snap.ControlVerification = nil
 	c.snap.State = state
 	c.snap.Connection = ConnectionInfo{}
 	c.snap.ReadingEach = false

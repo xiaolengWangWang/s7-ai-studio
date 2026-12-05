@@ -205,6 +205,7 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 	if c.s == s && !c.closed {
 		s.lastWrite, s.lastRead = device.Event{}, device.Event{}
 		c.snap.ReadCompleted, c.snap.ReadTotal = 0, 0
+		c.snap.ControlVerification = nil
 		c.snap.Revision++
 	}
 	c.mu.Unlock()

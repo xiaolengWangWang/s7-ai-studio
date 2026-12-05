@@ -364,6 +364,17 @@ func (d *Desktop) refresh(s service.Snapshot) {
 			}
 		}
 	}
+	if report := s.ControlVerification; report != nil {
+		writeText += "\n" + verificationText(report)
+		switch report.State {
+		case service.VerificationPass:
+			importance = widget.SuccessImportance
+		case service.VerificationPending, service.VerificationUnknown:
+			importance = widget.WarningImportance
+		default:
+			importance = widget.DangerImportance
+		}
+	}
 	setText(d.writeStatus, writeText, importance)
 	d.refreshPackets()
 	d.logs.refresh(s.Logs)
