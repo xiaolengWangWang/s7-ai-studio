@@ -84,15 +84,12 @@ const dayKey = 1_000_000
 // number; daily files (packets-20261010-001.sqlite3) use date*dayKey + number.
 // int64 keeps the date key intact on 32-bit ARM.
 func (r *Recorder) fileIndex(path string) (int64, bool) {
-	if !r.daily && path == r.root {
-		return 0, true
-	}
+	if strings.HasSuffix(path, ".gz") { path = strings.TrimSuffix(path, ".gz") }
+	if !r.daily && path == r.root { return 0, true }
 	ext := filepath.Ext(r.root)
 	prefix := strings.TrimSuffix(filepath.Base(r.root), ext) + "-"
 	name := filepath.Base(path)
-	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ext) {
-		return 0, false
-	}
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ext) { return 0, false }
 	middle := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ext)
 	if !r.daily {
 		n, err := strconv.ParseInt(middle, 10, 64)
@@ -122,13 +119,19 @@ func (r *Recorder) Files() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var files []string
+	byIndex := make(map[int64]string)
 	for _, entry := range entries {
+		if entry.IsDir() { continue }
 		path := filepath.Join(filepath.Dir(r.root), entry.Name())
-		if _, ok := r.fileIndex(path); ok && !entry.IsDir() {
-			files = append(files, path)
-		}
+		index, ok := r.fileIndex(path)
+		if !ok { continue }
+		old := byIndex[index]
+		// Prefer the directly inspectable .db over a compressed duplicate if
+		// Windows still has an external handle open during archive cleanup.
+		if old == "" || (strings.HasSuffix(old, ".gz") && !strings.HasSuffix(path, ".gz")) { byIndex[index] = path }
 	}
+	files := make([]string, 0, len(byIndex))
+	for _, path := range byIndex { files = append(files, path) }
 	slices.SortFunc(files, func(a, b string) int { x, _ := r.fileIndex(a); y, _ := r.fileIndex(b); return cmp.Compare(x, y) })
 	return files, nil
 }
@@ -160,6 +163,8 @@ func (r *Recorder) reserveFile() (string, error) {
 		if r.daily {
 			path = fmt.Sprintf("%s-%s-%03d%s", base, day, n, ext)
 		}
+		// A compressed archive still owns this sequence number.
+		if _, err := os.Stat(path + ".gz"); err == nil { continue } else if !errors.Is(err, os.ErrNotExist) { return "", err }
 		// Reserve a unique filename even when several application processes rotate.
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if errors.Is(err, os.ErrExist) {

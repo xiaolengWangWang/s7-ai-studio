@@ -128,7 +128,7 @@ func DefaultPath() (string, error) {
 }
 
 // Open 打开（不存在时创建）数据库。WAL 模式，多个进程可以同时写。
-func Open(path string) (*Recorder, error) { return open(path, false, 10000) }
+func Open(path string) (*Recorder, error) { return open(path, false, 4096) }
 
 // OpenDaily 在 dir 下按天记录：packets-YYYYMMDD-001.sqlite3，单个文件写满 50 MB 换下一个编号，
 // 过了零点换新日期的文件。表结构与 Open 相同，桌面版历史报文用“打开文件…”按路径只读查看这些文件。
@@ -136,7 +136,7 @@ func OpenDaily(dir string) (*Recorder, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	return open(filepath.Join(dir, "packets.sqlite3"), true, 10000)
+	return open(filepath.Join(dir, "packets.sqlite3"), true, 4096)
 }
 
 func open(path string, daily bool, buffer int) (*Recorder, error) {
@@ -146,7 +146,11 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 		return nil, err
 	}
 	if len(files) > 0 {
-		r.path = files[len(files)-1]
+		latest := files[len(files)-1]
+		if strings.HasSuffix(latest, ".gz") {
+			r.path, err = r.reserveFile()
+			if err != nil { return nil, fmt.Errorf("创建报文数据库失败：%w", err) }
+		} else { r.path = latest }
 	}
 	if daily && (len(files) == 0 || r.fileDay(r.path) != today()) {
 		if r.path, err = r.reserveFile(); err != nil {
