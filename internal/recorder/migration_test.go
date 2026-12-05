@@ -137,7 +137,12 @@ func TestFTSMigrationRebuildsLegacyEventsAndMaintainsIndex(t *testing.T) {
 	defer r.Close()
 	found, err := r.SearchEventsFTS(context.Background(), 1, "迁移关键字", 10)
 	if err != nil || len(found) != 1 || found[0].Detail != "历史日志迁移关键字" {
-		t.Fatalf("legacy events were not rebuilt into FTS: %+v %v", found, err)
+		var eventsCount, ftsCount int
+		_ = r.db.QueryRow("SELECT COUNT(*) FROM events").Scan(&eventsCount)
+		_ = r.db.QueryRow("SELECT COUNT(*) FROM events_fts").Scan(&ftsCount)
+		var ftsDDL string
+		_ = r.db.QueryRow("SELECT sql FROM sqlite_master WHERE name='events_fts'").Scan(&ftsDDL)
+		t.Fatalf("legacy events were not rebuilt into FTS: found=%+v err=%v events=%d fts=%d ddl=%s", found, err, eventsCount, ftsCount, ftsDDL)
 	}
 	if err := r.Log(1, Event{Time: time.UnixMilli(2000), Kind: EventReadFail, Detail: "新增触发器检索关键字"}); err != nil { t.Fatal(err) }
 	found, err = r.SearchEventsFTS(context.Background(), 1, "触发器检索", 10)

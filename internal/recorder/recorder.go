@@ -347,7 +347,7 @@ func migrate(db *sql.DB) error {
 	if !strings.Contains(strings.ToLower(ftsDDL), "content='events'") {
 		if _, err := conn.ExecContext(ctx, `DROP TABLE IF EXISTS events_fts`); err != nil { return err }
 		if _, err := conn.ExecContext(ctx, `CREATE VIRTUAL TABLE events_fts USING fts5(detail, content='events', content_rowid='id', tokenize='unicode61')`); err != nil { return err }
-		if _, err := conn.ExecContext(ctx, `INSERT INTO events_fts(events_fts) VALUES('rebuild')`); err != nil { return err }
+		if _, err := conn.ExecContext(ctx, `INSERT INTO events_fts(rowid, detail) SELECT id, detail FROM events WHERE detail <> ''`); err != nil { return err }
 	}
 	if _, err := conn.ExecContext(ctx, `
 		CREATE TRIGGER IF NOT EXISTS trg_events_fts_ai AFTER INSERT ON events BEGIN
