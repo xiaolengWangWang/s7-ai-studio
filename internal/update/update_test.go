@@ -50,7 +50,14 @@ func TestCleanupPreservesUnrelatedBackups(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cleanupDir(dir)
+	for _, name := range []string{mainExe, "README.txt", "VERSION.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("new"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cleanupDir(dir); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(dir, "S7AIStudio.exe.old")); !os.IsNotExist(err) {
 		t.Fatal("old program not removed")
 	}
@@ -545,5 +552,19 @@ func TestInstallZipRejectsDuplicateEntries(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, mainExe)); !os.IsNotExist(err) {
 		t.Fatal("invalid package changed installation")
+	}
+}
+
+func TestCleanupPreservesRecoveryBackup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, mainExe+oldSuffix)
+	if err := os.WriteFile(path, []byte("recovery"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupDir(dir); err == nil {
+		t.Fatal("missing target should be reported")
+	}
+	if got := readFile(t, path); got != "recovery" {
+		t.Fatal("recovery backup removed")
 	}
 }

@@ -35,7 +35,7 @@ go build -o bin/s7-sim.exe ./cmd/s7-sim
 
 CLI 可使用 `CGO_ENABLED=0` 的纯 Go SQLite。Windows GUI 和 race 检测使用 CGO=1；本机 MinGW 位于 `D:\tools\winlibs-gcc16\mingw64`，CI 的 Windows 原生打包脚本也可从 PATH 查找 gcc.exe。测试使用 `-tags ci` 的 Fyne 软件驱动；Linux/macOS CI 使用 race，Linux 另检查纯 Go 核心。实际远端结果以 GitHub Actions 为准。
 
-GUI 构建入口为 `build/windows.ps1`，版本为 `0.6.0` / Windows 文件版本 `0.6.0.0`。原生验证命令 `S7AIStudio.exe --smoke-test <专用目录>` 只连接应用自己创建的回环合成对端，读取 42、写入 123 并读回、捕获原生画布、排空 SQLite，输出 `smoke.json`；普通启动不会自动连接或写入。服务测试覆盖默认只读、旧确认拒绝、UNKNOWN 不重试、部分 GOOD 结果、取消与记录健康状态。
+GUI 构建入口为 `build/windows.ps1`，版本从 `cmd/s7-ai/main.go` 读取（v1.3.3 / Windows 文件版本 1.3.3.0）。原生验证命令 `S7AIStudio.exe --smoke-test <专用目录>` 只连接应用自己创建的回环合成对端，读取 42、写入 123 并读回、捕获原生画布、排空 SQLite，输出 `smoke.json`；普通启动不会自动连接或写入。服务测试覆盖默认只读、旧确认拒绝、UNKNOWN 不重试、部分 GOOD 结果、取消与记录健康状态。
 
 ## 后续阶段与发版边界
 
@@ -44,3 +44,7 @@ GUI 构建入口为 `build/windows.ps1`，版本为 `0.6.0` / Windows 文件版�
 后续按总体设计完成 Web、AI 工具、OPC UA、PPI/S5/网关路线、实机兼容矩阵和其他平台产物。旧多平台打包模板仍依赖本版未提供的入口，不能作为所有平台已完成的证据。发布前检查当前提交的本地/远端测试、实际 PE 与运行库依赖、版本/图标/高 DPI 清单、解压运行证据与归档字节校验。
 
 每个系列/型号/固件记录真实使用的协议、工程前提、连接参数、读写能力和验证来源。合成对端测试只能证明本实现与测试协议报文一致，无法代替西门子全部系列的实机验证。
+
+## v1.3.3 发布与驱动约束
+
+正式 Windows 安装包仅来自 main 成功的 test 工作流和 build/windows.ps1；publish-windows.yml 校验运行、提交、tag、草稿 ID 与 SHA-256。package.yml 为手动构建，windows.sh 仅本地开发用途。旧 build/release 多平台发布工具仍依赖缺失的 Linux Web 构建入口，不用于本版本正式发布。CGO 与纯 Go SQLite 通过 build tags 隔离，CI 对两种模式执行同一 recorder 测试集。

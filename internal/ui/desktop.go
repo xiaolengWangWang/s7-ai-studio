@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"image"
 	"context"
 	"errors"
 	"fyne.io/fyne/v2"
@@ -118,6 +119,17 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	return d
 }
 func (d *Desktop) Window() fyne.Window { return d.win }
+
+// CaptureVerifiedDemo must be called on the Fyne UI thread. Wait for the
+// asynchronous refresh to apply the confirmed demo result.
+func (d *Desktop) CaptureVerifiedDemo() image.Image {
+	s := d.controller.Snapshot()
+	if d.snapshot.Revision != s.Revision || s.DemoTarget == "" || s.Target != s.DemoTarget ||
+		s.WriteResult == nil || s.WriteResult.State != "CONFIRMED" || s.Readback != "一致" || len(d.rows) == 0 {
+		return nil
+	}
+	return d.win.Canvas().Capture()
+}
 func (d *Desktop) Show() {
 	d.showOnce.Do(func() {
 		d.refreshWorkers.Add(1)

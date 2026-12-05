@@ -16,13 +16,15 @@ import (
 	"time"
 )
 
-var version = "1.3.2"
+var version = "1.3.3"
 
 func main() {
 	smokeDir := flag.String("smoke-test", "", "验证自有回环演示并保存证据后退出")
 	flag.Parse()
 	if update.CanInstall() {
-		update.Cleanup()
+		if err := update.Cleanup(); err != nil {
+			log.Printf("更新清理告警: %v", err)
+		}
 	}
 	platform.Setup()
 	platform.PrewarmFonts()
@@ -41,10 +43,20 @@ func main() {
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			e := runSmoke(ctx, c, func() image.Image {
-				time.Sleep(500 * time.Millisecond)
-				var im image.Image
-				fyne.DoAndWait(func() { im = d.Window().Canvas().Capture() })
-				return im
+				tick := time.NewTicker(50 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					var im image.Image
+					fyne.DoAndWait(func() { im = d.CaptureVerifiedDemo() })
+					if usableSmokeImage(im) {
+						return im
+					}
+					select {
+					case <-ctx.Done():
+						return nil
+					case <-tick.C:
+					}
+				}
 			}, *smokeDir)
 			result <- e
 			fyne.Do(a.Quit)
@@ -70,4 +82,25 @@ func main() {
 	if closeErr != nil {
 		os.Exit(1)
 	}
+}
+
+// Reject blank captures; the UI must also have applied the verified demo revision.
+func usableSmokeImage(im image.Image) bool {
+	if im == nil {
+		return false
+	}
+	b := im.Bounds()
+	if b.Dx() < 64 || b.Dy() < 64 {
+		return false
+	}
+	r0, g0, b0, a0 := im.At(b.Min.X, b.Min.Y).RGBA()
+	for y := b.Min.Y; y < b.Max.Y; y += max(1, b.Dy()/32) {
+		for x := b.Min.X; x < b.Max.X; x += max(1, b.Dx()/32) {
+			r, g, bl, a := im.At(x, y).RGBA()
+			if r != r0 || g != g0 || bl != b0 || a != a0 {
+				return true
+			}
+		}
+	}
+	return false
 }

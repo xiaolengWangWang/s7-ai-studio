@@ -530,20 +530,21 @@ func appBundle(exe string) (string, bool) {
 }
 
 // Cleanup 删除上次更新留下的旧文件（Windows 的 *.old、macOS 的 .app.old）。启动时调用，失败不影响运行。
-func Cleanup() {
+func Cleanup() error {
 	exe, err := os.Executable()
 	if err != nil {
-		return
+		return err
 	}
 	if p, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = p
 	}
 	switch runtime.GOOS {
 	case "windows":
-		cleanupDir(filepath.Dir(exe))
+		return cleanupDir(filepath.Dir(exe))
 	case "darwin":
 		if app, ok := appBundle(exe); ok {
-			os.RemoveAll(app + oldSuffix)
+			return os.RemoveAll(app + oldSuffix)
 		}
 	}
+	return nil
 }
