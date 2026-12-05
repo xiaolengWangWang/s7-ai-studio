@@ -18,7 +18,10 @@ func queryRecorder(t testing.TB) *Recorder {
 		t.Fatal(err)
 	}
 	r := &Recorder{db: db, root: path, path: path, sessions: make(map[int64]sessionRecord)}
-	t.Cleanup(func() { r.db.Close() })
+	t.Cleanup(func() {
+		if r.readDB != nil { _ = r.readDB.Close() }
+		if r.db != nil { _ = r.db.Close() }
+	})
 	return r
 }
 
@@ -27,11 +30,11 @@ func queryRecorder(t testing.TB) *Recorder {
 func TestRecentSessionsKeepCountsAndLimitSemantics(t *testing.T) {
 	r := queryRecorder(t)
 	_, err := r.db.Exec(`
-		INSERT INTO sessions (id, started_at, ended_at, protocol, target, window) VALUES
-			(10, 100, NULL, 'MODBUS_TCP', 'old', 1),
-			(20, 200, 250, 'MODBUS_TCP', 'completed', 2),
-			(30, 300, NULL, 'MODBUS_TCP', 'same-time', 3),
-			(40, 300, NULL, 'MODBUS_TCP', 'empty', 4);
+		INSERT INTO sessions (id, session_uid, started_at, ended_at, protocol, target, window) VALUES
+			(10, 's10', 100, NULL, 'MODBUS_TCP', 'old', 1),
+			(20, 's20', 200, 250, 'MODBUS_TCP', 'completed', 2),
+			(30, 's30', 300, NULL, 'MODBUS_TCP', 'same-time', 3),
+			(40, 's40', 300, NULL, 'MODBUS_TCP', 'empty', 4);
 		INSERT INTO packets (session_id, time, request_id, direction, protocol, slave,
 			tx_id, function, address, count, status, rtt_us) VALUES
 			(20, 1, 1, 'TX', 'MODBUS_TCP', 1, 1, 3, 0, 1, 'SENT', 0),
@@ -86,9 +89,7 @@ func TestBatchKeepsInterleavedSessionsAcrossRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.dbMu.Lock()
 	err = r.rotateLocked()
-	r.dbMu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,8 +102,8 @@ func TestBatchKeepsInterleavedSessionsAcrossRotation(t *testing.T) {
 		batch[i] = item{id, device.Event{Time: time.Unix(0, 0), RequestID: uint64(i + 1),
 			Dir: device.DirTX, Protocol: device.ProtocolModbusTCP, Status: device.StatusSent, Raw: []byte{1, 3}}}
 	}
-	if err := r.insert(batch); err != nil {
-		t.Fatal(err)
+	if committed, err := r.insert(batch); err != nil || committed != len(batch) {
+		t.Fatalf("insert committed %d/%d records: %v", committed, len(batch), err)
 	}
 	for _, tc := range []struct {
 		id   int64
@@ -209,8 +210,8 @@ func BenchmarkInsertBatchSameSession(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if err := r.insert(batch); err != nil {
-			b.Fatal(err)
+		if committed, err := r.insert(batch); err != nil || committed != len(batch) {
+			b.Fatalf("insert committed %d/%d records: %v", committed, len(batch), err)
 		}
 	}
 	b.ReportMetric(500, "packets/op")

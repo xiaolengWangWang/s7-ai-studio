@@ -4,10 +4,13 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+
+	"modernc.org/sqlite"
 )
 
-// Run the same storage contract under cgo and !cgo.
+// The same pure-Go driver is used for CGO-enabled and CGO-disabled builds.
 func TestDriverConnectionContract(t *testing.T) {
+	if !sqlite.StrictPragmasEnabled() { t.Fatal("strict pragma validation must be enabled") }
 	path := filepath.Join(t.TempDir(), "contract.sqlite3")
 	db, err := sql.Open(driverName, writeDSN(path))
 	if err != nil {
@@ -44,11 +47,15 @@ func TestDriverConnectionContract(t *testing.T) {
 	if err := ro.QueryRow("SELECT value FROM contract").Scan(&got); err != nil || got != 42 {
 		t.Fatalf("read-only value %d, %v", got, err)
 	}
-	var queryOnly int
-	if err := ro.QueryRow("PRAGMA query_only").Scan(&queryOnly); err != nil || queryOnly != 0 {
-		t.Fatalf("query_only = %d, want 0; mode=ro enforces read-only while allowing VACUUM INTO, err=%v", queryOnly, err)
-	}
 	if _, err := ro.Exec("INSERT INTO contract VALUES (43)"); err == nil {
 		t.Fatal("read-only connection accepted write")
 	}
+}
+
+func TestStrictPragmasRejectMultipleStatements(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "strict.sqlite3")
+	db, err := sql.Open(driverName, fileURI(path)+"?_pragma=foreign_keys(ON)%3BATTACH%20%27x.db%27%20AS%20x")
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	if err := db.Ping(); err == nil { t.Fatal("multi-statement _pragma DSN was accepted") }
 }

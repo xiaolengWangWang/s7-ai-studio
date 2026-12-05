@@ -34,7 +34,7 @@ func TestOversizedLegacyFileIsPreservedAndNewWritesUseSuccessor(t *testing.T) {
 	if _, err := db.Exec(schema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO sessions VALUES (1, 1, NULL, 'MODBUS_TCP', 'legacy:502', 1);
+	if _, err := db.Exec(`INSERT INTO sessions (id, session_uid, started_at, ended_at, protocol, target, window) VALUES (1, 'legacy-1', 1, NULL, 'MODBUS_TCP', 'legacy:502', 1);
 		INSERT INTO events (session_id, time, kind, detail, tx) VALUES (1, 1, 'READ_FAIL', '旧记录', zeroblob(51000000))`); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,10 @@ func TestOversizedLegacyFileIsPreservedAndNewWritesUseSuccessor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	t.Cleanup(func() {
+		_ = r.Close()
+		waitForArchiveIdle(t, filepath.Dir(path))
+	})
 	if r.Path() == path {
 		t.Fatal("超限旧库应归档，新记录写入新文件")
 	}
@@ -76,7 +79,7 @@ func TestNearLimitLegacyUpgradeDoesNotExceed50MB(t *testing.T) {
 		db.Close()
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO sessions VALUES(1,1,NULL,'MODBUS_TCP','legacy',1);
+	if _, err := db.Exec(`INSERT INTO sessions(id,session_uid,started_at,ended_at,protocol,target,window) VALUES(1,'legacy-1',1,NULL,'MODBUS_TCP','legacy',1);
 		INSERT INTO events(session_id,time,kind,detail,tx) VALUES(1,1,'READ_FAIL','legacy',zeroblob(46000000));
 		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
 		INSERT INTO events(session_id,time,kind,detail) SELECT 1,i,'READ_FAIL','' FROM n;`); err != nil {
@@ -173,6 +176,7 @@ func Test64KiBPageDatabaseRotatesWithin50MB(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
+	waitForArchiveIdle(t, filepath.Dir(path))
 	files, err := r.Files()
 	if err != nil || len(files) < 2 {
 		t.Fatalf("non-default page database did not rotate: %v, %v", files, err)
@@ -217,6 +221,7 @@ func TestQueuedPacketsSurviveRotationAndClose(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
+	waitForArchiveIdle(t, filepath.Dir(path))
 	if dropped := r.Dropped.Load(); dropped != 0 {
 		t.Fatalf("文件切换不能丢失待写报文：%d", dropped)
 	}
@@ -279,6 +284,7 @@ func TestConcurrentRecordersRotateWithoutOverwritingFiles(t *testing.T) {
 	wg.Wait()
 	first.Close()
 	second.Close()
+	waitForArchiveIdle(t, filepath.Dir(path))
 	files, err := first.Files()
 	if err != nil || len(files) < 2 {
 		t.Fatalf("未切换文件：%v %v", files, err)
@@ -327,20 +333,14 @@ func TestDatabaseRotatesAt50MBWithoutLosingHistory(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	files, err := filepath.Glob(filepath.Join(filepath.Dir(path), "*.db"))
+	waitForArchiveIdle(t, filepath.Dir(path))
+	files, err := r.Files()
 	if err != nil || len(files) < 2 {
 		t.Fatalf("超过 50 MB 后应创建新文件，旧文件保留：%v %v", files, err)
 	}
 	total := 0
 	for _, file := range files {
-		info, err := os.Stat(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Size() > 50000000 {
-			t.Errorf("单个文件超出 50 MB：%s %d", file, info.Size())
-		}
-		db, err := sql.Open(driverName, "file:"+filepath.ToSlash(file)+"?mode=ro")
+		db, err := readDatabase(file)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -349,6 +349,10 @@ func TestDatabaseRotatesAt50MBWithoutLosingHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		total += n
+		var pageSize, pageCount int64
+		if err := db.QueryRow("PRAGMA page_size").Scan(&pageSize); err != nil { t.Fatal(err) }
+		if err := db.QueryRow("PRAGMA page_count").Scan(&pageCount); err != nil { t.Fatal(err) }
+		if pageSize*pageCount > MaxFileBytes { t.Errorf("分卷逻辑大小超过 50 MB：%s %d", file, pageSize*pageCount) }
 		var integrity string
 		if err := db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
 			t.Fatalf("%s: %s %v", file, integrity, err)

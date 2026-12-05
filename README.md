@@ -1,22 +1,21 @@
 # S7 AI Studio
 
-为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.4.1` 正在进行 SQLite 统一改造与跨平台验收，尚未正式发布。
+为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.5.0` 正在进行 SQLite 统一数据库 v1.6.0 改造与跨平台验收，尚未正式发布。
 
 当前入口为 `s7-ai`、`s7-cli` 和 `s7-sim`。Web、AI 工具集、OPC UA、PPI、S5 和其他平台安装包属于后续阶段；选择型号档案不代表实机认证。
 
-## v1.4.1（开发 / Release 验收中）
+## v1.5.0（开发 / Release 验收中）
 
-本阶段依据《工业调试工具系列 SQLite 统一数据库设计报告 v1.4》，优先统一 S7 记录库的 SQLite 驱动与构建方式。
+本阶段按《工业调试工具系列 SQLite 统一数据库设计报告 v1.6》实施 S7 记录库改造。**数据库规范版本为 v1.6.0，桌面应用产品版本为 v1.5.0**；正式 Release 尚未发布。
 
-- **统一纯 Go 驱动：** 使用 `modernc.org/sqlite v1.60.1`，统一注册名为 `sqlite`；移除 `mattn/go-sqlite3` 和 CGO 专用驱动实现，减少 Windows、macOS、Linux 之间的构建差异。
-- **写连接配置：** 通过 DSN 为每个连接配置 WAL、foreign_keys、busy_timeout、synchronous=NORMAL 和 temp_store=MEMORY。
-- **只读连接：** 使用 SQLite `mode=ro` 打开数据库，保留只读访问，同时兼容现有 `VACUUM INTO` 快照流程。
-- **数据兼容：** 当前阶段保留既有 `sessions / packets / events` 表结构、历史记录字段、压缩编码和按日 / 50 MB 编号轮转方式；不要求用户转换已有数据库。
-- **构建验证：** CI 增加无 CGO 的 recorder / 通讯相关测试，并继续验证 Windows、macOS、Linux GUI 与构建流程。
+- **统一驱动与连接池：** 使用 `modernc.org/sqlite v1.60.1`，单写连接、有界只读池，启用 WAL、外键和 busy_timeout。
+- **可靠写入：** `Enqueue` 明确区分接收、队满和关闭；提供 accepted / committed / rejected / uncommitted 计数，支持有限 SQLITE_BUSY / SQLITE_LOCKED 重试，并准确核算容量不足时拆批后的已提交数量。
+- **数据模型迁移：** FTS5 使用 external-content 索引并重建历史索引；原始报文与热记录分离；`rtt_us` 使用 NULL 表示未测量、0 表示实测零微秒，旧库零值按原统计语义迁移为 NULL。
+- **安全归档：** 检查 WAL 的 busy / log / checkpointed 结果；检查点受阻时保留原库和 WAL；GZIP 归档执行 SHA-256 一致性校验，快照经完整性检查后发布。
+- **AI 诊断包：** 生成有大小上限的本地 `.ai.json`；默认隐藏设备地址和原始载荷，显式选择后才包含敏感证据。
+- **跨平台验收：** CI 覆盖 Windows、macOS、Linux；另有 Windows 7 兼容工具链构建检查。Windows 7 真机 GUI、SQLite 和通讯验证仍需现场验收。
 
-**当前范围说明：** 本次仅完成驱动统一和连接配置，不代表读写双连接池、RWMutex 安全切库、冷热表拆分、FTS5、标准 `.db.gz` 归档或 `.ai.json` 诊断包已经完成。这些能力将分阶段实现并单独验收。v1.4.1 尚处于 PR 验收阶段，不应作为正式 Release 使用。
-
-开发记录见 [v1.4.1 SQLite 统一驱动阶段](docs/releases/v1.4.1.md) 和 [Pull Request #5](https://github.com/xiaolengWangWang/s7-ai-studio/pull/5)。
+实施明细及 S7 专项差异见 [SQLite v1.6.0 实施记录](docs/sqlite-unified-v1.6.0-implementation.md)。本 PR 尚未合并，不应作为正式 Release 使用。
 
 ## v1.4.0
 
@@ -26,7 +25,7 @@
 - 实时趋势支持同类型、同单位最多 6 点叠加；历史趋势直接读取本地归档。
 - TCP/COTP/PDU 分阶段诊断、S7 报文解析和带证据的离线规则诊断。
 
-v1.4.1 计划同时提供 Windows 10/11 x64 标准绿色包和 Windows 7 SP1 x64 兼容绿色包。Windows 7 兼容包使用专用补丁 Go SDK 构建，要求 Windows 7 SP1 及 Microsoft Universal CRT（KB2999226 或包含该运行库的更新），并建议安装系统安全更新。旧系统仍需现场实机验证。完整说明见 [v1.4.0 发布记录](docs/releases/v1.4.0.md)。
+v1.5.0 验收流程分别构建 Windows 10/11 x64 标准绿色包和 Windows 7 SP1 x64 兼容绿色包；Windows 7 真机兼容性仍需人工验证。Windows 7 兼容包使用专用补丁 Go SDK 构建，要求 Windows 7 SP1 及 Microsoft Universal CRT（KB2999226 或包含该运行库的更新），并建议安装系统安全更新。旧系统仍需现场实机验证。完整说明见 [v1.4.0 发布记录](docs/releases/v1.4.0.md)。
 
 ## v1.3.4
 
@@ -63,7 +62,7 @@ v1.4.1 计划同时提供 Windows 10/11 x64 标准绿色包和 Windows 7 SP1 x64
 本机构建（需要 Go 和 Windows x64 MinGW）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.4.1 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
+powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.5.0 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
 ```
 
 产物位于 `dist/windows-gui/`，包括绿色 ZIP、SHA-256 校验和与构建清单。

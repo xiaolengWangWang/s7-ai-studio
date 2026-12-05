@@ -21,7 +21,7 @@ func (s *storedEvent) fields() []*[]byte {
 
 func storeEvent(e Event) (storedEvent, error) {
 	s := storedEvent{tx: e.TX, rx: e.RX, analysis: []byte(e.Analysis), detail: []byte(e.Detail)}
-	for i, field := range s.fields() {
+	for i, field := range s.fields()[:3] {
 		data, codec, err := encodeData(*field)
 		if err != nil {
 			return s, err

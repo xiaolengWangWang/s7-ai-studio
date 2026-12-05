@@ -246,6 +246,7 @@ func (c *Client) exchange(ctx context.Context, payload []byte, operation string,
 	rx.Dir = device.DirRX
 	rx.Raw = receivedWire
 	rx.RTT = time.Since(start)
+	rx.RTTValid = true
 	rx.Status = device.StatusSuccess
 	if err != nil {
 		c.Close()
