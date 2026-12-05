@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="$(python3 -c 'import pathlib,re; s=pathlib.Path("cmd/s7-ai/main.go").read_text(encoding="utf-8"); m=re.search(r"(?m)^var version = \"([0-9]+\\.[0-9]+\\.[0-9]+)\"",s); print(m.group(1) if m else "")')"
+          VERSION="$(python3 -c 'import pathlib,re; s=pathlib.Path("cmd/s7-ai/main.go").read_text(encoding="utf-8"); m=re.search(r"(?m)^var version = \"([0-9]+\.[0-9]+\.[0-9]+)\"",s); print(m.group(1) if m else "")')"
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           SUBJECT="$(git log -1 --format=%s "$HEAD_SHA")"
           if [[ "$SUBJECT" != "release(v$VERSION)"* ]]; then
@@ -116,10 +116,7 @@ jobs:
           checksum_path = root / f'S7AIStudio-{version}-SHA256SUMS.txt'
           checksum_path.write_text(''.join(f'{digest}  {name}\n' for name, digest in checksums), encoding='utf-8')
           notes = pathlib.Path(f'docs/releases/v{version}.md')
-          if not notes.exists():
-              notes = pathlib.Path(f'docs/releases/v{version}.md'.replace('v1.4.1', 'v1.4.1'))
-          if not notes.exists():
-              notes = pathlib.Path('docs/releases/v1.4.1.md')
+          assert notes.is_file(), f'Release notes not found: {notes}'
           body = notes.read_text(encoding='utf-8')
           body += '\n\n## Release assets SHA-256\n\n'
           body += ''.join(f'- `{name}`: `{digest}`\n' for name, digest in checksums)
