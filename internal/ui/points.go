@@ -197,9 +197,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 		d.table.SetColumnWidth(i, w)
 	}
 	d.table.OnSelected = func(id widget.TableCellID) {
-		if id.Row >= 0 && id.Row < len(d.visibleResultRows) {
-			i:=d.visibleResultRows[id.Row]
-			if i>=len(d.snapshot.Results){return}
+		if i, ok := resultIndexForVisibleRow(id.Row, d.visibleResultRows, len(d.snapshot.Results)); ok {
 			d.table.selectRow(id.Row)
 			d.selectedResultRow = i
 			d.selectedResultAddress = d.snapshot.Results[i].Address

@@ -60,9 +60,9 @@ func TestPointClickTrackerDoesNotReuseRowAfterHeaderClick(t *testing.T) {
 }
 
 func TestDoubleClickUsesFilteredSnapshotIndex(t *testing.T) {
-	visibleRows := []int{4, 1, 3}
+	visibleRows := []int{4, 2, 3}
 	got, ok := resultIndexForVisibleRow(1, visibleRows, 5)
-	if !ok || got != 1 {
+	if !ok || got != 2 {
 		t.Fatalf("visible row 1 mapped to (%d, %v), want (1, true)", got, ok)
 	}
 }
