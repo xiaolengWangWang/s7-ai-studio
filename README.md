@@ -134,3 +134,5 @@ go build -o bin/s7-sim.exe ./cmd/s7-sim
 `-record` 使用本地 SQLite，按日和大小分文件，退出前排空队列。记录包含握手、原始 TX/RX、请求引用、地址、类型和每项结果；旧 Modbus 历史库可只读查询并保留原协议及字段，新记录不依赖 Modbus 通讯模块。
 
 更多结构、测试和阶段说明见 [开发说明](docs/development.md)、[总体设计](docs/superpowers/specs/2026-10-11-siemens-plc-design.md) 和 [阶段 A 计划](docs/superpowers/plans/2026-10-11-s7-core.md)。
+
+调试工作台进一步压缩：IP 默认补 102，结果表优先显示地址、类型、值及质量，按需打开详情；新增独立选点控制，保留原采集地址，BOOL 快捷填值不下发，目标切换和连接变化清除写入意图，仍使用原二次确认和读回机制。

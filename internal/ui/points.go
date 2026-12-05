@@ -17,6 +17,9 @@ import (
 
 var resultHeads = []string{"地址", "名称", "类型", "值", "核对", "质量", "时间", "错误"}
 
+// The workbench puts essential values first. TSV export keeps its existing order.
+var workspaceResultColumns = []int{0, 2, 3, 5, 4, 6, 1, 7}
+
 // pointKey 让点表元数据按地址文字匹配读数，忽略大小写和空格。
 func pointKey(address string) string { return strings.ToUpper(strings.TrimSpace(address)) }
 
@@ -103,7 +106,7 @@ func (d *Desktop) copyResults() {
 }
 
 func (d *Desktop) pointsPanel() fyne.CanvasObject {
-	d.addresses = entry("DB1.DBD0", "地址，多个用逗号分隔，例如 DB1.DBD0, M0.7；也可填 viSCADA 标识 DB1.R0, DB1.X52.0")
+	d.addresses = entry("DB1.DBD0", "如 DB1.R0, M0.7")
 	d.kind = widget.NewSelect([]string{"BOOL", "BYTE", "SINT", "USINT", "WORD", "INT", "UINT", "DWORD", "DINT", "UDINT", "LWORD", "LINT", "ULINT", "REAL", "LREAL", "STRING[32]", "STRING[80]", "STRING[254]", "RAW"}, nil)
 	d.kind.SetSelected("DINT")
 	d.count = entry("1", "数量")
@@ -155,6 +158,10 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.importBtn = widget.NewButtonWithIcon("导入点表…", theme.FileIcon(), d.openTable)
 	d.clearTableBtn = widget.NewButtonWithIcon("清除点表", theme.ContentClearIcon(), d.clearTable)
 	d.copyResultBtn = widget.NewButtonWithIcon("复制结果", theme.ContentCopyIcon(), d.copyResults)
+	d.resultDetailBtn = widget.NewButton("详情", d.showSelectedResult)
+	d.resultDetailBtn.Disable()
+	d.useSelectedBtn = widget.NewButton("选点控制", d.stageSelectedControl)
+	d.useSelectedBtn.Disable()
 	d.resultSummary = widget.NewLabel("点位 0 · 正常 0 · 异常 0 · 未知 0")
 	d.resultSummary.TextStyle = fyne.TextStyle{Bold: true}
 	d.tableInfo = widget.NewLabel("")
@@ -168,7 +175,8 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 		l.Truncation = fyne.TextTruncateEllipsis
 		return l
 	}, func(id widget.TableCellID, o fyne.CanvasObject) {
-		setText(o.(*widget.Label), d.rows[id.Row][id.Col], cellImportance(d.rows[id.Row], id.Col))
+		col := workspaceResultColumns[id.Col]
+		setText(o.(*widget.Label), d.rows[id.Row][col], cellImportance(d.rows[id.Row], col))
 	})
 	d.table.ShowHeaderRow = true
 	d.table.CreateHeader = func() fyne.CanvasObject {
@@ -176,39 +184,55 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	}
 	d.table.UpdateHeader = func(id widget.TableCellID, o fyne.CanvasObject) {
 		if id.Col >= 0 {
-			o.(*widget.Label).SetText(resultHeads[id.Col])
+			o.(*widget.Label).SetText(resultHeads[workspaceResultColumns[id.Col]])
 		}
 	}
-	for i, w := range []float32{140, 170, 82, 130, 120, 80, 116, 230} {
+	for i, w := range []float32{132, 76, 130, 74, 110, 112, 150, 230} {
 		d.table.SetColumnWidth(i, w)
 	}
 	d.table.OnSelected = func(id widget.TableCellID) {
-		d.table.UnselectAll()
-		if id.Row >= 0 && id.Row < len(d.rows) {
-			r := d.rows[id.Row]
-			lines := make([]string, len(resultHeads))
-			for i, h := range resultHeads {
-				lines[i] = h + "：" + r[i]
-			}
-			if m, ok := d.meta[pointKey(r[0])]; ok {
-				lines = append(lines, "标准化名称："+m.Standard, "期望值："+m.Expected, fmt.Sprintf("点表行：%d", m.Row))
-			}
-			dialog.ShowInformation("点位结果", strings.Join(lines, "\n"), d.win)
+		if id.Row >= 0 && id.Row < len(d.snapshot.Results) {
+			d.selectedResultRow = id.Row
+			d.selectedResultAddress = d.snapshot.Results[id.Row].Address
+			d.updateControls()
 		}
 	}
-	d.emptyHint = widget.NewLabelWithStyle("暂无点位数据\n连接 PLC 后读取，或从“工具”菜单启动本机演示。", fyne.TextAlignCenter, fyne.TextStyle{})
+	d.table.OnUnselected = func(widget.TableCellID) {
+		d.selectedResultRow = -1
+		d.selectedResultAddress = device.Address{}
+		d.updateControls()
+	}
+	d.emptyHint = widget.NewLabelWithStyle("连接 PLC，输入地址，点击读取。", fyne.TextAlignCenter, fyne.TextStyle{})
 	d.allowWrite = widget.NewCheck("允许写入（操作前仍需确认）", func(bool) { d.updateControls() })
-	d.writeValue = entry("123", "一个值或逗号分隔数组")
+	d.writeValue = entry("", "目标值（数组用逗号分隔）")
 	d.writeBtn = widget.NewButtonWithIcon("确认写入…", theme.UploadIcon(), d.confirmWrite)
 	d.writeBtn.Importance = widget.WarningImportance
 	submit(d.writeValue, d.writeBtn)
+	d.controlTarget = widget.NewLabel("控制地址：当前读取地址")
+	d.controlTarget.Truncation = fyne.TextTruncateEllipsis
+	d.useReadBtn = widget.NewButton("使用读取地址", d.useReadControl)
+	d.boolTrueBtn = widget.NewButton("填 1", func() { d.writeValue.SetText("true") })
+	d.boolFalseBtn = widget.NewButton("填 0", func() { d.writeValue.SetText("false") })
+	d.writeValue.OnChanged = func(string) { d.updateControls() }
+	// Do not carry a previously entered value over to a different manual target.
+	manualChanged := func(string) {
+		if d.controlPoint == nil {
+			d.writeValue.SetText("")
+		}
+		d.updateControls()
+	}
+	d.addresses.OnChanged = manualChanged
+	d.kind.OnChanged = manualChanged
+	d.count.OnChanged = manualChanged
 	d.writeStatus = widget.NewLabel("")
 	d.writeStatus.Wrapping = fyne.TextWrapBreak
-	writeLine := container.NewBorder(nil, nil, container.NewHBox(d.allowWrite, widget.NewLabel("写入值")), d.writeBtn, d.writeValue)
-	status := container.NewVScroll(d.writeStatus)
-	status.SetMinSize(fyne.NewSize(0, 64))
-	bottom := container.NewVBox(widget.NewSeparator(), sectionTitle("写入控制 · 二次确认"), writeLine, status)
-	top := container.NewVBox(fields, actions, d.pollingTiming, d.tableInfo, d.resultSummary)
+	writeLine := container.NewBorder(nil, nil, d.allowWrite, container.NewHBox(d.boolFalseBtn, d.boolTrueBtn, d.writeBtn), d.writeValue)
+	d.writeStatusScroll = container.NewVScroll(d.writeStatus)
+	d.writeStatusScroll.SetMinSize(fyne.NewSize(0, 44))
+	targetLine := container.NewBorder(nil, nil, sectionTitle("控制"), container.NewHBox(d.useReadBtn), d.controlTarget)
+	bottom := container.NewVBox(widget.NewSeparator(), targetLine, writeLine, d.writeStatusScroll)
+	summary := container.NewBorder(nil, nil, nil, container.NewHBox(d.resultDetailBtn, d.useSelectedBtn), d.resultSummary)
+	top := container.NewVBox(fields, actions, d.pollingTiming, d.tableInfo, summary)
 	return container.NewBorder(top, bottom, nil, nil, container.NewStack(d.table, container.NewCenter(d.emptyHint)))
 }
 
@@ -287,21 +311,26 @@ func (d *Desktop) tableSummary(verdicts []string) (string, widget.Importance) {
 }
 
 func (d *Desktop) confirmWrite() {
-	if !d.allowWrite.Checked {
+	if !d.allowWrite.Checked || d.writeBtn.Disabled() {
 		return
 	}
-	p, e := d.points()
-	if e != nil {
-		dialog.ShowError(e, d.win)
-		return
-	}
-	if len(p) != 1 {
-		dialog.ShowInformation("写入限制", "每次写入只能指定一个地址。", d.win)
+	p, err := d.effectiveControlPoint()
+	if err != nil {
+		dialog.ShowError(err, d.win)
 		return
 	}
 	s := d.controller.Snapshot()
-	req := service.WriteRequest{Point: p[0], Value: d.writeValue.Text, Generation: s.Generation}
-	d.confirmation = dialog.NewConfirm("确认 PLC 写入", fmt.Sprintf("目标：%s\n地址：%s\n类型：%s × %d\n值：%s\n\n分段写入不具备事务原子性。UNKNOWN 不会自动重试。", s.Target, p[0].Address, p[0].Type, p[0].Count, req.Value), func(ok bool) {
+	if s.State != "connected" || s.Generation != d.snapshot.Generation ||
+		(d.controlPoint != nil && s.Generation != d.controlGeneration) {
+		dialog.ShowInformation("连接已变化", "请重新选择控制点位。", d.win)
+		return
+	}
+	req := service.WriteRequest{Point: p, Value: d.writeValue.Text, Generation: s.Generation}
+	value := req.Value
+	if value == "" {
+		value = "（空字符串）"
+	}
+	d.confirmation = dialog.NewConfirm("确认 PLC 写入", fmt.Sprintf("目标：%s\n地址：%s\n类型：%s × %d\n值：%s\n\n分段写入不具备事务原子性。UNKNOWN 不会自动重试。", s.Target, p.Address, p.Type, p.Count, value), func(ok bool) {
 		if !ok {
 			return
 		}

@@ -25,7 +25,7 @@
 
 ## 手动读点
 
-地址框支持逗号分隔的多个地址。西门子绝对地址示例：`DB1.DBX52.0`（BOOL）、`DB1.DBW4`（INT/WORD）、`DB1.DBD0`（DINT/REAL）、`M0.7`、`IW10`、`QB2`。原生地址需要选择匹配的“类型”；同一次手动读取使用同一类型和数量。
+PLC 地址省略端口时使用 102；显式端口不变。地址框支持逗号分隔的多个地址。西门子绝对地址示例：`DB1.DBX52.0`（BOOL）、`DB1.DBW4`（INT/WORD）、`DB1.DBD0`（DINT/REAL）、`M0.7`、`IW10`、`QB2`。原生地址需要选择匹配的“类型”；同一次手动读取使用同一类型和数量。
 
 viSCADA 使用 Telegraf `inputs.s7comm` 的 `<区域>.<类型><字节偏移>[.附加参数]` 标识，类型由地址决定，同一次读取可混用不同类型：
 
@@ -96,3 +96,6 @@ Windows 7 兼容版请在有新的 Windows 7 兼容包时手动下载安装。�
 - [西门子 STEP 7：S7-300/400 连接类型](https://docs.tia.siemens.cloud/r/en-us/v20/editing-devices-and-networks/configure-networks/communication-via-connections/connections-purpose-and-selection/selecting-connection-types-s7-300-s7-400)
 - [西门子 STEP 7：CHAR 数据类型](https://docs.tia.siemens.cloud/r/en-us/v20/data-types/character-strings/character/char)
 - [Telegraf `inputs.s7comm` 地址与类型说明](https://github.com/influxdata/telegraf/blob/master/plugins/inputs/s7comm/README.md)
+
+## 快捷控制
+读取后点击结果表选中正常点位，再点击“选点控制”，独立控制区显示地址、类型和数量，不修改原读取地址。勾选允许写入、输入目标值（BOOL 可用填 0/填 1），点击确认写入并核对目标。快捷按钮仅填值，不发指令。切换控制点或连接会清空目标值并撤销写入授权。点击“使用读取地址”恢复单地址手动写入。点击“详情”查看完整点位信息；单击表格不再弹窗。

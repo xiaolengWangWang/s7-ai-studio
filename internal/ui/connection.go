@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
@@ -34,7 +36,7 @@ func submit(e *widget.Entry, b *widget.Button) {
 func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.family = widget.NewSelect([]string{"s7-300", "s7-1200", "s7-1200-g2", "s7-1500", "s7-200", "s7-200-cn", "s7-200-smart", "s7-200-smart-g2", "s7-400", "et-200sp", "et-200pro", "et-200s", "et-200x", "software-controller", "open-controller", "drive-controller", "winac", "siplus", "logo", "generic-s7-tcp"}, nil)
 	d.family.SetSelected("s7-300")
-	d.target = entry("", "PLC 地址 host:port，例如 192.168.0.10:102")
+	d.target = entry("", "IP / 主机名[:端口]，默认 102")
 	readConfig := func() (service.Config, bool) {
 		p, _ := profile.Lookup(d.family.Selected)
 		if p.NeedsTSAP && strings.TrimSpace(d.remoteTSAP.Text) == "" {
@@ -57,6 +59,7 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 			dialog.ShowError(err, d.win)
 			return
 		}
+		d.target.SetText(cfg.Target)
 		values := d.inputValues()
 		d.run(func(ctx context.Context) error {
 			e := d.controller.Connect(ctx, cfg)
@@ -156,7 +159,7 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	rackSlot := container.NewHBox(widget.NewLabel("Rack"), container.NewGridWrap(fyne.NewSize(64, 34), d.rack),
 		widget.NewLabel("Slot"), container.NewGridWrap(fyne.NewSize(64, 34), d.slot))
 	details := container.NewBorder(nil, nil, rackSlot, nil, d.connectionDetails)
-	return container.NewVBox(sectionTitle("设备连接"), line, details)
+	return container.NewVBox(line, details)
 }
 
 func (d *Desktop) pointAddressPreview(cfg service.Config) string {
@@ -186,7 +189,7 @@ func (d *Desktop) pointAddressPreview(cfg service.Config) string {
 
 func (d *Desktop) refreshConnectionDetails(s service.Snapshot) {
 	if s.State != "connected" && s.Connection.Resources.ReadAt.IsZero() {
-		setText(d.connectionDetails, "连接后可查看路由机架、槽号和设备连接数。", widget.MediumImportance)
+		setText(d.connectionDetails, "默认端口 102 · -1 使用系列默认 Rack/Slot", widget.MediumImportance)
 		return
 	}
 	info := s.Connection
@@ -253,7 +256,7 @@ func number(e *widget.Entry, name string) (int, error) {
 func (d *Desktop) config() (service.Config, error) {
 	cfg := service.DefaultConfig()
 	cfg.Family = d.family.Selected
-	cfg.Target = strings.TrimSpace(d.target.Text)
+	cfg.Target = normalizePLCTarget(d.target.Text)
 	var e error
 	cfg.Rack, e = number(d.rack, "Rack")
 	if e != nil {
@@ -280,4 +283,28 @@ func (d *Desktop) config() (service.Config, error) {
 	}
 	cfg.VOffset = uint32(n)
 	return cfg, nil
+}
+
+// normalizePLCTarget is a GUI convenience; service validation remains unchanged.
+func normalizePLCTarget(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return s
+	}
+	if _, _, err := net.SplitHostPort(s); err == nil {
+		return s
+	}
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		if ip, err := netip.ParseAddr(s[1:len(s)-1]); err == nil && ip.Is6() {
+			return net.JoinHostPort(s[1:len(s)-1], "102")
+		}
+		return s
+	}
+	if ip, err := netip.ParseAddr(s); err == nil {
+		return net.JoinHostPort(ip.String(), "102")
+	}
+	if strings.ContainsAny(s, ":/\\[] \t\r\n?#@") {
+		return s
+	}
+	return net.JoinHostPort(s, "102")
 }
