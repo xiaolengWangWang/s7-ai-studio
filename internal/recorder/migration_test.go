@@ -151,3 +151,30 @@ func TestFTSMigrationRebuildsLegacyEventsAndMaintainsIndex(t *testing.T) {
 	found, err = r.SearchEventsFTS(context.Background(), 1, "触发器检索", 10)
 	if err != nil || len(found) != 0 { t.Fatalf("FTS delete trigger left stale rows: %+v %v", found, err) }
 }
+
+func TestMigrationMakesLegacyRTTNullable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-rtt.sqlite3")
+	db := migrationDatabase(t, path)
+	legacySchema := strings.Replace(schema, "rtt_us INTEGER CHECK (rtt_us >= 0)", "rtt_us INTEGER NOT NULL", 1)
+	if _, err := db.Exec(legacySchema); err != nil { t.Fatal(err) }
+	if _, err := db.Exec(`
+		INSERT INTO sessions(id,session_uid,started_at,protocol,target,window) VALUES(1,'legacy-rtt-session',1,'MODBUS_TCP','legacy-target',1);
+		INSERT INTO packets(session_id,time,request_id,direction,protocol,slave,tx_id,function,address,count,status,rtt_us)
+		VALUES(1,1000,1,'RX','MODBUS_TCP',1,1,3,10,2,'SUCCESS',0),(1,2000,2,'RX','MODBUS_TCP',1,1,3,10,2,'SUCCESS',125);
+	`); err != nil { t.Fatal(err) }
+	if err := db.Close(); err != nil { t.Fatal(err) }
+	r, err := Open(path); if err != nil { t.Fatal(err) }; defer r.Close()
+	var required int
+	rows, err := r.db.Query("PRAGMA table_info(packets)"); if err != nil { t.Fatal(err) }
+	for rows.Next() {
+		var cid, notnull, pk int; var name, typ string; var dflt sql.NullString
+		if err := rows.Scan(&cid,&name,&typ,&notnull,&dflt,&pk); err != nil { t.Fatal(err) }
+		if name == "rtt_us" { required = notnull }
+	}
+	rows.Close()
+	if required != 0 { t.Fatal("rtt_us remains NOT NULL after migration") }
+	var missing, measured sql.NullInt64
+	if err := r.db.QueryRow("SELECT rtt_us FROM packets WHERE request_id=1").Scan(&missing); err != nil { t.Fatal(err) }
+	if err := r.db.QueryRow("SELECT rtt_us FROM packets WHERE request_id=2").Scan(&measured); err != nil { t.Fatal(err) }
+	if missing.Valid || !measured.Valid || measured.Int64 != 125 { t.Fatalf("legacy RTT migration: missing=%+v measured=%+v", missing, measured) }
+}

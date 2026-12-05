@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS packets (
 	raw        BLOB,             -- 超时等没有收到字节的结果行为空
 	raw_codec  INTEGER NOT NULL DEFAULT 0,
 	status     TEXT    NOT NULL, -- SENT、SUCCESS、TIMEOUT、EXCEPTION、CRC_ERROR、LATE_RESPONSE ……
-	rtt_us     INTEGER NOT NULL, -- 仅结果行
+	rtt_us     INTEGER CHECK (rtt_us >= 0), -- NULL=未测量，0=实测 0 µs
 	connection_id TEXT NOT NULL DEFAULT '',
 	operation TEXT NOT NULL DEFAULT '',
 	metadata TEXT NOT NULL DEFAULT '',
@@ -273,6 +273,7 @@ func (r *Recorder) PoolStats() (write, read sql.DBStats) {
 // migrate 串行升级旧库的日志、连接标识和压缩标记列，失败时整次回滚。
 func createViews(db *sql.DB) error {
 	const views = `
+DROP VIEW IF EXISTS v_session_stats;
 CREATE UNIQUE INDEX IF NOT EXISTS sessions_uid ON sessions(session_uid) WHERE session_uid <> '';
 CREATE VIEW IF NOT EXISTS v_events_readable AS
 SELECT e.id, e.session_id, s.session_uid, s.protocol, s.target, e.time, e.kind, e.detail, e.window, e.analysis,
@@ -284,8 +285,10 @@ CREATE VIEW IF NOT EXISTS v_session_stats AS
 SELECT s.id AS session_id, s.session_uid, s.protocol, s.target, s.started_at, s.ended_at,
        COUNT(p.id) AS total_frames,
        SUM(CASE WHEN p.status NOT IN ('SENT','SUCCESS') THEN 1 ELSE 0 END) AS error_frames,
-       COALESCE(AVG(NULLIF(p.rtt_us,0))/1000.0,0) AS avg_rtt_ms,
-       COALESCE(MAX(p.rtt_us)/1000.0,0) AS max_rtt_ms
+       AVG(p.rtt_us) AS avg_rtt_us,
+       MAX(p.rtt_us) AS max_rtt_us,
+       AVG(p.rtt_us)/1000.0 AS avg_rtt_ms,
+       MAX(p.rtt_us)/1000.0 AS max_rtt_ms
 FROM sessions s LEFT JOIN packets p ON p.session_id=s.id AND p.direction='RX'
 GROUP BY s.id;
 CREATE VIEW IF NOT EXISTS v_recent_errors AS
@@ -296,6 +299,55 @@ WHERE p.status NOT IN ('SENT','SUCCESS') ORDER BY p.id DESC LIMIT 500;
 	_, err := db.Exec(views)
 	return err
 }
+func migrateNullableRTT(ctx context.Context, conn *sql.Conn) error {
+	rows, err := conn.QueryContext(ctx, `PRAGMA table_info(packets)`)
+	if err != nil { return err }
+	notNull := false
+	for rows.Next() {
+		var cid, required, primary int
+		var name, typ string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &required, &defaultValue, &primary); err != nil { rows.Close(); return err }
+		if name == "rtt_us" { notNull = required != 0 }
+	}
+	if err := rows.Err(); err != nil { rows.Close(); return err }
+	if err := rows.Close(); err != nil { return err }
+	if !notNull { return nil }
+	// Legacy zero represented "not measured" in the old statistics view.
+	statements := []string{
+		`CREATE TEMP TABLE packet_payloads_rtt_migration AS SELECT packet_id, raw_bytes FROM packet_payloads`,
+		`DROP TABLE packet_payloads`,
+		`ALTER TABLE packets RENAME TO packets_rtt_legacy`,
+		`CREATE TABLE packets (
+			id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			time INTEGER NOT NULL, request_id INTEGER NOT NULL, direction TEXT NOT NULL, protocol TEXT NOT NULL,
+			slave INTEGER NOT NULL, tx_id INTEGER NOT NULL, function INTEGER NOT NULL, address INTEGER NOT NULL,
+			count INTEGER NOT NULL, raw BLOB, raw_codec INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
+			rtt_us INTEGER CHECK (rtt_us >= 0), error TEXT, connection_id TEXT NOT NULL DEFAULT '',
+			operation TEXT NOT NULL DEFAULT '', metadata TEXT NOT NULL DEFAULT ''
+		)`,
+		`INSERT INTO packets(id,session_id,time,request_id,direction,protocol,slave,tx_id,function,address,count,raw,raw_codec,status,rtt_us,error,connection_id,operation,metadata)
+			SELECT id,session_id,time,request_id,direction,protocol,slave,tx_id,function,address,count,raw,raw_codec,status,NULLIF(rtt_us,0),error,connection_id,operation,metadata FROM packets_rtt_legacy`,
+		`DROP TABLE packets_rtt_legacy`,
+		`CREATE TABLE packet_payloads (packet_id INTEGER PRIMARY KEY REFERENCES packets(id) ON DELETE CASCADE, raw_bytes BLOB NOT NULL)`,
+		`INSERT INTO packet_payloads(packet_id,raw_bytes) SELECT packet_id,raw_bytes FROM packet_payloads_rtt_migration`,
+		`DROP TABLE packet_payloads_rtt_migration`,
+		`CREATE INDEX packets_session ON packets(session_id,id)`,
+		`CREATE INDEX packets_time ON packets(time)`,
+		`CREATE INDEX packets_session_status ON packets(session_id,status,id DESC) WHERE status NOT IN ('SENT','SUCCESS')`,
+	}
+	for _, statement := range statements { if _, err := conn.ExecContext(ctx, statement); err != nil { return err } }
+	check, err := conn.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil { return err }
+	if check.Next() {
+		var table, parent string; var rowid sql.NullInt64; var fkid int
+		_ = check.Scan(&table, &rowid, &parent, &fkid); check.Close()
+		return fmt.Errorf("RTT 迁移后外键检查失败：table=%s rowid=%v parent=%s fk=%d", table, rowid, parent, fkid)
+	}
+	if err := check.Err(); err != nil { check.Close(); return err }
+	return check.Close()
+}
+
 func migrate(db *sql.DB) error {
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
@@ -303,6 +355,10 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	defer conn.Close()
+	// Foreign-key mode is connection-local and must be disabled before BEGIN
+	// while rebuilding packets and its payload child table.
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil { return err }
+	defer conn.ExecContext(ctx, "PRAGMA foreign_keys=ON")
 	// Take SQLite's write lock before checking columns: other instances wait,
 	// then see the committed schema instead of racing to add the same column.
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
@@ -339,6 +395,7 @@ func migrate(db *sql.DB) error {
 		}
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE sessions SET session_uid = 'legacy-' || id WHERE session_uid = ''`); err != nil { return err }
+	if err := migrateNullableRTT(ctx, conn); err != nil { return err }
 
 	// Upgrade legacy contentless FTS to an external-content index and rebuild it
 	// from existing events. This keeps historical logs searchable after upgrade.
@@ -363,6 +420,7 @@ func migrate(db *sql.DB) error {
 	`); err != nil { return err }
 	if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(1, CAST(strftime('%s','now') AS INTEGER)*1000)`); err != nil { return err }
 	if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(2, CAST(strftime('%s','now') AS INTEGER)*1000)`); err != nil { return err }
+	if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(3, CAST(strftime('%s','now') AS INTEGER)*1000)`); err != nil { return err }
 	_, err = conn.ExecContext(ctx, "COMMIT")
 	return err
 }
@@ -496,6 +554,8 @@ func (r *Recorder) insertBatch(batch []item) error {
 	defer payloadSt.Close()
 	for _, it := range batch {
 		p := it.p
+		var rttValue any
+		if p.RTTValid || p.RTT > 0 { rttValue = p.RTT.Microseconds() }
 		raw, codec, err := encodeData(p.Raw)
 		if err != nil {
 			return err
@@ -509,7 +569,7 @@ func (r *Recorder) insertBatch(batch []item) error {
 			legacy = *p.Legacy
 		}
 		res, err := st.Exec(it.session, p.Time.UnixMicro(), p.RequestID, string(p.Dir), string(p.Protocol), legacy.Slave, legacy.TxID,
-			legacy.Function, legacy.Address, legacy.Count, string(p.Status), p.RTT.Microseconds(), p.Error, p.ConnectionID, codec, p.Operation, meta)
+			legacy.Function, legacy.Address, legacy.Count, string(p.Status), rttValue, p.Error, p.ConnectionID, codec, p.Operation, meta)
 		if err != nil { return err }
 		if p.Raw != nil {
 			id, err := res.LastInsertId(); if err != nil { return err }
@@ -856,7 +916,8 @@ func (r *Recorder) Packets(session int64, limit int) ([]device.Event, error) {
 	var out []device.Event
 	for rows.Next() {
 		var p device.Event
-		var t, rtt int64
+		var t int64
+		var rtt sql.NullInt64
 		var legacy device.LegacyFields
 		var codec int
 		var metadata string
@@ -868,7 +929,8 @@ func (r *Recorder) Packets(session int64, limit int) ([]device.Event, error) {
 		if p.Raw, err = decodeData(p.Raw, codec); err != nil {
 			return nil, fmt.Errorf("读取会话 %d 的报文：%w", session, err)
 		}
-		p.Time, p.RTT = time.UnixMicro(t), time.Duration(rtt)*time.Microsecond
+		p.Time = time.UnixMicro(t)
+		if rtt.Valid { p.RTT = time.Duration(rtt.Int64)*time.Microsecond; p.RTTValid = true }
 		if e.Valid {
 			p.Error = e.String
 		}

@@ -43,6 +43,7 @@ type Event struct {
 	Results      []EventResult `json:"results,omitempty"`
 	Status       Status        `json:"status"`
 	RTT          time.Duration `json:"rtt"`
+	RTTValid     bool          `json:"rtt_valid,omitempty"`
 	Raw          []byte        `json:"raw,omitempty"`
 	Error        string        `json:"error,omitempty"`
 	Legacy       *LegacyFields `json:"legacy,omitempty"`

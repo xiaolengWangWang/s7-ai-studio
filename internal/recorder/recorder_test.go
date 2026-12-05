@@ -137,7 +137,7 @@ func TestRecordAndRead(t *testing.T) {
 		{Time: now, RequestID: 7, Dir: device.DirTX, Protocol: device.ProtocolRTUOverTCP, Legacy: &device.LegacyFields{Slave: 1, Function: 3, Address: 346, Count: 2},
 			Raw: []byte{1, 3, 1, 0x5A, 0, 2, 0xE5, 0xE3}, Status: device.StatusSent},
 		{Time: now.Add(12 * time.Millisecond), RequestID: 7, Dir: device.DirRX, Protocol: device.ProtocolRTUOverTCP, Legacy: &device.LegacyFields{Slave: 1, Function: 3, Address: 346, Count: 2},
-			Raw: []byte{1, 3, 4, 0, 0, 0x41, 0x70, 0x9A, 0x33}, Status: device.StatusSuccess, RTT: 12 * time.Millisecond},
+			Raw: []byte{1, 3, 4, 0, 0, 0x41, 0x70, 0x9A, 0x33}, Status: device.StatusSuccess, RTT: 12 * time.Millisecond, RTTValid: true},
 		{Time: now.Add(time.Second), RequestID: 8, Dir: device.DirRX, Protocol: device.ProtocolRTUOverTCP, Legacy: &device.LegacyFields{Slave: 1, Function: 3, Address: 600, Count: 4},
 			Status: device.StatusTimeout, Error: "modbus: 响应超时"},
 	}
@@ -285,4 +285,26 @@ func TestRunningSessions(t *testing.T) {
 	if err := r.EndSession(id); err != nil || r.Running(id) {
 		t.Errorf("结束后不应再是进行中：%v %v", r.Running(id), err)
 	}
+}
+
+func TestRTTZeroAndUnmeasuredRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rtt.sqlite3")
+	r, err := Open(path); if err != nil { t.Fatal(err) }
+	id, err := r.StartSession(device.ProtocolS7TCP, "plc:102", 1); if err != nil { t.Fatal(err) }
+	for _, p := range []device.Event{
+		{Time: time.Now(), RequestID: 1, Dir: device.DirRX, Protocol: device.ProtocolS7TCP, Status: device.StatusSuccess, RTTValid: true},
+		{Time: time.Now(), RequestID: 2, Dir: device.DirRX, Protocol: device.ProtocolS7TCP, Status: device.StatusTimeout},
+		{Time: time.Now(), RequestID: 3, Dir: device.DirRX, Protocol: device.ProtocolS7TCP, Status: device.StatusSuccess, RTT: 25*time.Microsecond},
+	} { r.Record(id, p) }
+	if err := r.Close(); err != nil { t.Fatal(err) }
+	got, err := r.PacketsFile(path, id, 10)
+	if err != nil || len(got) != 3 { t.Fatalf("read RTT samples: %+v %v", got, err) }
+	if !got[0].RTTValid || got[0].RTT != 0 { t.Fatalf("measured zero RTT was lost: %+v", got[0]) }
+	if got[1].RTTValid || got[1].RTT != 0 { t.Fatalf("unmeasured RTT should remain NULL: %+v", got[1]) }
+	if !got[2].RTTValid || got[2].RTT != 25*time.Microsecond { t.Fatalf("non-zero RTT changed: %+v", got[2]) }
+	db, err := sql.Open(driverName, readDSN(path)); if err != nil { t.Fatal(err) }; defer db.Close()
+	var zero, missing sql.NullInt64
+	if err := db.QueryRow("SELECT rtt_us FROM packets WHERE request_id=1").Scan(&zero); err != nil { t.Fatal(err) }
+	if err := db.QueryRow("SELECT rtt_us FROM packets WHERE request_id=2").Scan(&missing); err != nil { t.Fatal(err) }
+	if !zero.Valid || zero.Int64 != 0 || missing.Valid { t.Fatalf("stored RTT semantics: zero=%+v missing=%+v", zero, missing) }
 }
