@@ -660,7 +660,7 @@ func (r *Recorder) Close() error {
 		var closeErrors []error
 		if r.readDB != nil { closeErrors = append(closeErrors, r.readDB.Close()); r.readDB = nil }
 		if r.db != nil {
-			if _, err := r.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil { closeErrors = append(closeErrors, err) }
+			if err := checkpointWAL(r.db); err != nil { closeErrors = append(closeErrors, err) }
 			closeErrors = append(closeErrors, r.db.Close()); r.db = nil
 		}
 		closeErrors = append(closeErrors, r.writeErr)
