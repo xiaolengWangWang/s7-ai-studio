@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/driver/desktop"
+	desktopdriver "fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -69,8 +69,8 @@ func newResultTable(length func() (rows int, cols int), create func() fyne.Canva
 	}
 }
 
-func (t *resultTable) MouseDown(event *desktop.MouseEvent) {
-	if event.Button != desktop.MouseButtonPrimary {
+func (t *resultTable) MouseDown(event *desktopdriver.MouseEvent) {
+	if event.Button != desktopdriver.MouseButtonPrimary {
 		t.Table.MouseDown(event)
 		return
 	}
