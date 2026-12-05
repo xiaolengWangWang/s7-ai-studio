@@ -93,6 +93,9 @@ func testPeer(t *testing.T, mode string, size int) (string, *peerTrace) {
 						data = append(data, 5, 0, 0, 0)
 						continue
 					}
+					if mode == "mismatched-first-item" && trace.reads.Load() == 1 && i == 0 {
+						n = 1 // The simulated PLC returns a shorter, complete item.
+					}
 					transport := byte(4)
 					bits := n * 8
 					if item[3] == 1 {
@@ -269,6 +272,27 @@ func TestReadBatchPerItemError(t *testing.T) {
 		t.Fatalf("%+v %v", r, e)
 	}
 }
+func TestReadPointSizeMismatchKeepsSessionUsable(t *testing.T) {
+	target, _ := testPeer(t, "mismatched-first-item", 480)
+	c := dialTest(t, target, time.Second)
+	a, err := device.ParseAddress("MW0", "INT", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := device.ParseAddress("MW10", "INT", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := c.Read(context.Background(), []device.Address{a, b})
+	if err != nil || len(r) != 2 || r[0].Quality != "BAD" || r[1].Quality != "GOOD" {
+		t.Fatalf("first read: %+v %v", r, err)
+	}
+	r, err = c.Read(context.Background(), []device.Address{b})
+	if err != nil || len(r) != 1 || r[0].Quality != "GOOD" {
+		t.Fatalf("next read on same connection: %+v %v", r, err)
+	}
+}
+
 func TestReadSplitRespectsPDU(t *testing.T) {
 	target, tr := testPeer(t, "", 128)
 	c := dialTest(t, target, time.Second)
