@@ -75,26 +75,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 	applied_at INTEGER NOT NULL
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(detail, tokenize='unicode61', content='');
-CREATE VIEW IF NOT EXISTS v_events_readable AS
-SELECT e.id, e.session_id, s.session_uid, s.protocol, s.target, e.time, e.kind, e.detail, e.window, e.analysis,
-       COALESCE(hex(ep.tx_bytes), hex(e.tx), '') AS tx_hex,
-       COALESCE(hex(ep.rx_bytes), hex(e.rx), '') AS rx_hex, e.data_codec
-FROM events e JOIN sessions s ON s.id=e.session_id
-LEFT JOIN event_payloads ep ON ep.event_id=e.id;
-CREATE VIEW IF NOT EXISTS v_session_stats AS
-SELECT s.id AS session_id, s.session_uid, s.protocol, s.target, s.started_at, s.ended_at,
-       COUNT(p.id) AS total_frames,
-       SUM(CASE WHEN p.status NOT IN ('SENT','SUCCESS') THEN 1 ELSE 0 END) AS error_frames,
-       COALESCE(AVG(NULLIF(p.rtt_us,0))/1000.0,0) AS avg_rtt_ms,
-       COALESCE(MAX(p.rtt_us)/1000.0,0) AS max_rtt_ms
-FROM sessions s LEFT JOIN packets p ON p.session_id=s.id AND p.direction='RX'
-GROUP BY s.id;
-CREATE VIEW IF NOT EXISTS v_recent_errors AS
-SELECT p.id, s.session_uid, s.protocol, s.target, p.time, p.direction, p.status, p.operation, p.error
-FROM packets p JOIN sessions s ON s.id=p.session_id
-WHERE p.status NOT IN ('SENT','SUCCESS') ORDER BY p.id DESC LIMIT 500;
 CREATE INDEX IF NOT EXISTS sessions_recent ON sessions(started_at DESC, id DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS sessions_uid ON sessions(session_uid) WHERE session_uid <> '';
 CREATE INDEX IF NOT EXISTS packets_session ON packets(session_id, id);
 CREATE INDEX IF NOT EXISTS packets_time ON packets(time);
 CREATE INDEX IF NOT EXISTS packets_session_status ON packets(session_id, status, id DESC) WHERE status NOT IN ('SENT','SUCCESS');
@@ -225,6 +206,7 @@ func openDatabase(path string) (*sql.DB, error) {
 	if err == nil {
 		err = migrate(db)
 	}
+	if err == nil { err = createViews(db) }
 	if err == nil {
 		_, err = db.Exec("PRAGMA journal_size_limit = 0")
 	}
@@ -273,6 +255,31 @@ func (r *Recorder) PoolStats() (write, read sql.DBStats) {
 }
 
 // migrate 串行升级旧库的日志、连接标识和压缩标记列，失败时整次回滚。
+func createViews(db *sql.DB) error {
+	const views = `
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_uid ON sessions(session_uid) WHERE session_uid <> '';
+CREATE VIEW IF NOT EXISTS v_events_readable AS
+SELECT e.id, e.session_id, s.session_uid, s.protocol, s.target, e.time, e.kind, e.detail, e.window, e.analysis,
+       COALESCE(hex(ep.tx_bytes), hex(e.tx), '') AS tx_hex,
+       COALESCE(hex(ep.rx_bytes), hex(e.rx), '') AS rx_hex, e.data_codec
+FROM events e JOIN sessions s ON s.id=e.session_id
+LEFT JOIN event_payloads ep ON ep.event_id=e.id;
+CREATE VIEW IF NOT EXISTS v_session_stats AS
+SELECT s.id AS session_id, s.session_uid, s.protocol, s.target, s.started_at, s.ended_at,
+       COUNT(p.id) AS total_frames,
+       SUM(CASE WHEN p.status NOT IN ('SENT','SUCCESS') THEN 1 ELSE 0 END) AS error_frames,
+       COALESCE(AVG(NULLIF(p.rtt_us,0))/1000.0,0) AS avg_rtt_ms,
+       COALESCE(MAX(p.rtt_us)/1000.0,0) AS max_rtt_ms
+FROM sessions s LEFT JOIN packets p ON p.session_id=s.id AND p.direction='RX'
+GROUP BY s.id;
+CREATE VIEW IF NOT EXISTS v_recent_errors AS
+SELECT p.id, s.session_uid, s.protocol, s.target, p.time, p.direction, p.status, p.operation, p.error
+FROM packets p JOIN sessions s ON s.id=p.session_id
+WHERE p.status NOT IN ('SENT','SUCCESS') ORDER BY p.id DESC LIMIT 500;
+`
+	_, err := db.Exec(views)
+	return err
+}
 func migrate(db *sql.DB) error {
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
@@ -634,20 +641,19 @@ func (r *Recorder) events(session int64, limit int) ([]Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	codecColumn := "0"
-	if columns["data_codec"] {
-		codecColumn = "data_codec"
-	}
 	optional := func(name, fallback string) string {
-		if columns[name] {
-			return name
-		}
+		if columns[name] { return "e." + name }
 		return fallback
 	}
+	codecColumn := optional("data_codec", "0")
 	txExpr, rxExpr := optional("tx", "NULL"), optional("rx", "NULL")
 	from := "events e"
-	if tableExists(db, "event_payloads") { from += " LEFT JOIN event_payloads ep ON ep.event_id=e.id"; txExpr = "COALESCE(ep.tx_bytes,e."+txExpr+")"; rxExpr = "COALESCE(ep.rx_bytes,e."+rxExpr+")" }
-	rows, err := db.Query(`SELECT e.time, e.kind, e.detail, e.`+optional("window", "0")+`, e.`+optional("analysis", "''")+`, `+txExpr+`, `+rxExpr+`, e.`+codecColumn+`
+	if tableExists(db, "event_payloads") {
+		from += " LEFT JOIN event_payloads ep ON ep.event_id=e.id"
+		if columns["tx"] { txExpr = "COALESCE(ep.tx_bytes,e.tx)" } else { txExpr = "ep.tx_bytes" }
+		if columns["rx"] { rxExpr = "COALESCE(ep.rx_bytes,e.rx)" } else { rxExpr = "ep.rx_bytes" }
+	}
+	rows, err := db.Query(`SELECT e.time, e.kind, e.detail, `+optional("window", "0")+`, `+optional("analysis", "''")+`, `+txExpr+`, `+rxExpr+`, `+codecColumn+`
 		FROM `+from+` WHERE e.session_id = ? ORDER BY e.id DESC LIMIT ?`, session, limit)
 	if err != nil {
 		return nil, err

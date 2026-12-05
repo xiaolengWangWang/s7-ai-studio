@@ -39,7 +39,7 @@ func TestConcurrentMigrationsPreserveLegacyRows(t *testing.T) {
 			if _, err := db.Exec(legacy); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec(`INSERT INTO sessions VALUES(1,1,NULL,'MODBUS_TCP','legacy',1);
+			if _, err := db.Exec(`INSERT INTO sessions(id,session_uid,started_at,ended_at,protocol,target,window) VALUES(1,'legacy-1',1,NULL,'MODBUS_TCP','legacy',1);
 				INSERT INTO packets(session_id,time,request_id,direction,protocol,slave,tx_id,function,address,count,raw,status,rtt_us)
 				VALUES(1,1,1,'TX','MODBUS_TCP',1,0,3,0,1,x'0103','SENT',0);
 				INSERT INTO events(session_id,time,kind,detail,analysis,tx)

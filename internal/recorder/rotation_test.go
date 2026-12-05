@@ -34,7 +34,7 @@ func TestOversizedLegacyFileIsPreservedAndNewWritesUseSuccessor(t *testing.T) {
 	if _, err := db.Exec(schema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO sessions VALUES (1, 1, NULL, 'MODBUS_TCP', 'legacy:502', 1);
+	if _, err := db.Exec(`INSERT INTO sessions (id, session_uid, started_at, ended_at, protocol, target, window) VALUES (1, 'legacy-1', 1, NULL, 'MODBUS_TCP', 'legacy:502', 1);
 		INSERT INTO events (session_id, time, kind, detail, tx) VALUES (1, 1, 'READ_FAIL', '旧记录', zeroblob(51000000))`); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestNearLimitLegacyUpgradeDoesNotExceed50MB(t *testing.T) {
 		db.Close()
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO sessions VALUES(1,1,NULL,'MODBUS_TCP','legacy',1);
+	if _, err := db.Exec(`INSERT INTO sessions(id,session_uid,started_at,ended_at,protocol,target,window) VALUES(1,'legacy-1',1,NULL,'MODBUS_TCP','legacy',1);
 		INSERT INTO events(session_id,time,kind,detail,tx) VALUES(1,1,'READ_FAIL','legacy',zeroblob(46000000));
 		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
 		INSERT INTO events(session_id,time,kind,detail) SELECT 1,i,'READ_FAIL','' FROM n;`); err != nil {
