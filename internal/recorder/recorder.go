@@ -89,7 +89,11 @@ type item struct {
 }
 
 // ErrClosed indicates a synchronous write attempted after recording stopped.
-var ErrClosed = errors.New("报文记录已关闭")
+var (
+	ErrClosed = errors.New("报文记录已关闭")
+	ErrQueueFull = errors.New("报文记录缓冲区已满")
+	ErrWriteFailed = errors.New("报文记录写入失败，已停止接收新数据")
+)
 
 // Recorder 写入是异步的：Record 只把记录放进缓冲，后台每 150 ms 或满 100 条批量写一次事务，
 // 磁盘再慢也不拖慢通信。缓冲满时丢弃并计数（Dropped）。
@@ -110,8 +114,14 @@ type Recorder struct {
 	closeErr  error
 	writeErr  error        // only the writer sets this; Close reads it after done
 	maintenanceErr error  // archive/checkpoint failures are visible through Health
+	failedBatch []item    // confirmed-uncommitted records retained for recovery/inspection
 	registered bool        // root writer registry membership
-	Dropped   atomic.Int64 // 缓冲满或写入失败而丢掉的记录数，状态栏会提示
+	Accepted atomic.Int64
+	Committed atomic.Int64
+	RejectedFull atomic.Int64
+	RejectedClosed atomic.Int64
+	Uncommitted atomic.Int64
+	Dropped   atomic.Int64 // compatibility aggregate: rejected + uncommitted records
 	running   sync.Map     // 本进程里开始了、还没结束的会话 ID
 }
 
@@ -453,19 +463,48 @@ func queryColumns(query func(string, ...any) (*sql.Rows, error), table string) (
 	return have, rows.Err()
 }
 
-// Record 记录一条收发。不阻塞，可以在收发回调里直接调用。
-func (r *Recorder) Record(session int64, p device.Event) {
+// Enqueue returns whether a record was accepted, rejected because the queue
+// is full, or rejected because the recorder is closed/failed.
+func (r *Recorder) Enqueue(session int64, p device.Event) error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.closed {
+		r.RejectedClosed.Add(1)
 		r.Dropped.Add(1)
-		return
+		if r.writeErr != nil { return ErrWriteFailed }
+		return ErrClosed
 	}
-	p = p.Clone() // the caller may reuse buffers and nested results
+	p = p.Clone()
 	select {
 	case r.ch <- item{session, p}:
+		r.Accepted.Add(1)
+		return nil
 	default:
+		r.RejectedFull.Add(1)
 		r.Dropped.Add(1)
+		return ErrQueueFull
+	}
+}
+
+// Record preserves the original non-blocking API. New callers can use Enqueue
+// when they need to distinguish accepted, full, and closed outcomes.
+func (r *Recorder) Record(session int64, p device.Event) { _ = r.Enqueue(session, p) }
+
+type WriteStats struct {
+	Accepted int64
+	Committed int64
+	RejectedFull int64
+	RejectedClosed int64
+	Uncommitted int64
+	QueueDepth int
+	QueueCapacity int
+}
+
+func (r *Recorder) WriteStats() WriteStats {
+	return WriteStats{
+		Accepted: r.Accepted.Load(), Committed: r.Committed.Load(),
+		RejectedFull: r.RejectedFull.Load(), RejectedClosed: r.RejectedClosed.Load(),
+		Uncommitted: r.Uncommitted.Load(), QueueDepth: len(r.ch), QueueCapacity: cap(r.ch),
 	}
 }
 
@@ -474,67 +513,80 @@ func (r *Recorder) loop() {
 	tick := time.NewTicker(150 * time.Millisecond)
 	defer tick.Stop()
 	var batch []item
-	flush := func() {
-		if len(batch) == 0 {
-			return
-		}
-		if err := r.insert(batch); err != nil {
-			r.Dropped.Add(int64(len(batch)))
+	flush := func() bool {
+		if len(batch) == 0 { return true }
+		committed, err := r.insert(batch)
+		if committed > 0 { r.Committed.Add(int64(committed)) }
+		if err != nil {
+			failed := append([]item(nil), batch[committed:]...)
 			r.mu.Lock()
-			if r.writeErr == nil {
-				r.writeErr = fmt.Errorf("报文写入失败：%w", err)
-			}
+			if r.writeErr == nil { r.writeErr = fmt.Errorf("报文写入失败：%w", err) }
+			r.closed = true // stop producers before draining the accepted queue
+			r.failedBatch = append(r.failedBatch, failed...)
+			r.Uncommitted.Add(int64(len(failed)))
+			r.Dropped.Add(int64(len(failed)))
 			r.mu.Unlock()
+			clear(batch)
+			batch = batch[:0]
+			for {
+				select {
+				case it, ok := <-r.ch:
+					if !ok { return false }
+					r.mu.Lock()
+					r.failedBatch = append(r.failedBatch, it)
+					r.mu.Unlock()
+					r.Uncommitted.Add(1)
+					r.Dropped.Add(1)
+				default:
+					return false
+				}
+			}
 		}
 		clear(batch) // release queued payloads even while the recorder is idle
 		batch = batch[:0]
+		return true
 	}
 	for {
 		select {
 		case it, ok := <-r.ch:
-			if !ok {
-				flush()
-				return
-			}
+			if !ok { _ = flush(); return }
 			if batch = append(batch, it); len(batch) >= 100 {
-				flush()
+				if !flush() { return }
 			}
 		case <-tick.C:
-			flush()
+			if !flush() { return }
 		}
 	}
 }
 
-func (r *Recorder) insert(batch []item) error {
+func (r *Recorder) insert(batch []item) (int, error) {
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
 	return r.insertLocked(batch)
 }
 
-func (r *Recorder) insertLocked(batch []item) error {
+func (r *Recorder) insertLocked(batch []item) (int, error) {
 	err := r.writeLocked(func() error {
 		// Rebuild on every retry: rotation requires each session in the new file.
 		seen := make(map[int64]struct{})
 		for _, it := range batch {
-			if _, ok := seen[it.session]; ok {
-				continue
-			}
-			if err := r.ensureSessionLocked(it.session); err != nil {
-				return err
-			}
+			if _, ok := seen[it.session]; ok { continue }
+			if err := r.ensureSessionLocked(it.session); err != nil { return err }
 			seen[it.session] = struct{}{}
 		}
 		return r.insertBatch(batch)
 	})
+	if err == nil { return len(batch), nil }
 	// Split oversized transactions only when SQLite reports the size limit.
+	// Return the exact committed prefix so a later failure is never replayed.
 	if isFull(err) && len(batch) > 1 {
 		middle := len(batch) / 2
-		if err := r.insertLocked(batch[:middle]); err != nil {
-			return err
-		}
-		return r.insertLocked(batch[middle:])
+		leftCommitted, leftErr := r.insertLocked(batch[:middle])
+		if leftErr != nil { return leftCommitted, leftErr }
+		rightCommitted, rightErr := r.insertLocked(batch[middle:])
+		return leftCommitted + rightCommitted, rightErr
 	}
-	return err
+	return 0, err
 }
 
 func (r *Recorder) insertBatch(batch []item) error {

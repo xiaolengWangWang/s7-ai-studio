@@ -308,3 +308,16 @@ func TestRTTZeroAndUnmeasuredRoundTrip(t *testing.T) {
 	if err := db.QueryRow("SELECT rtt_us FROM packets WHERE request_id=2").Scan(&missing); err != nil { t.Fatal(err) }
 	if !zero.Valid || zero.Int64 != 0 || missing.Valid { t.Fatalf("stored RTT semantics: zero=%+v missing=%+v", zero, missing) }
 }
+
+func TestEnqueueReportsAcceptedFullAndClosed(t *testing.T) {
+	r := &Recorder{ch: make(chan item, 1)}
+	p := device.Event{Protocol: device.ProtocolS7TCP, Dir: device.DirRX}
+	if err := r.Enqueue(1, p); err != nil { t.Fatalf("first enqueue: %v", err) }
+	if err := r.Enqueue(1, p); !errors.Is(err, ErrQueueFull) { t.Fatalf("full queue error = %v", err) }
+	r.mu.Lock(); r.closed = true; r.mu.Unlock()
+	if err := r.Enqueue(1, p); !errors.Is(err, ErrClosed) { t.Fatalf("closed queue error = %v", err) }
+	stats := r.WriteStats()
+	if stats.Accepted != 1 || stats.RejectedFull != 1 || stats.RejectedClosed != 1 || stats.QueueDepth != 1 {
+		t.Fatalf("unexpected write stats: %+v", stats)
+	}
+}
