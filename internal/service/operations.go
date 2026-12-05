@@ -29,6 +29,7 @@ func (c *Controller) ReadEach(ctx context.Context, points []Point) error {
 	}
 	c.mu.Lock()
 	if c.s == s && !c.closed {
+		c.cancelRecoveryLocked()
 		c.stopPollLocked()
 		s.readFault, s.lastRead = device.Event{}, device.Event{}
 		c.snap.Results = nil
@@ -205,6 +206,7 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 	if c.s == s && !c.closed {
 		s.lastWrite, s.lastRead = device.Event{}, device.Event{}
 		c.snap.ReadCompleted, c.snap.ReadTotal = 0, 0
+		c.snap.ControlVerification = nil
 		c.snap.Revision++
 	}
 	c.mu.Unlock()
@@ -273,6 +275,10 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 	return errors.Join(writeErr, e)
 }
 func (c *Controller) StartPolling(ctx context.Context, points []Point, interval time.Duration) error {
+	return c.startPolling(ctx,points,interval,nil)
+}
+
+func (c *Controller) startPolling(ctx context.Context, points []Point, interval time.Duration, recovery *pollRecovery) error {
 	if interval < 100*time.Millisecond {
 		return errors.New("轮询间隔不得小于 100 ms")
 	}
@@ -284,6 +290,21 @@ func (c *Controller) StartPolling(ctx context.Context, points []Point, interval 
 	if _, e := resolve(c.s.p, points); e != nil {
 		c.mu.Unlock()
 		return e
+	}
+	if recovery != nil {
+		if c.pollRecovery != recovery || !c.snap.AutoReconnect || recovery.wait.Err() != nil || recovery.attempt != c.s {
+			c.mu.Unlock()
+			return context.Canceled
+		}
+		c.snap.Reconnecting=false
+		recovery.attempt=nil
+	} else {
+		c.cancelRecoveryLocked()
+		if c.snap.AutoReconnect && c.snap.DemoTarget=="" {
+			wait,cancel:=context.WithCancel(ctx)
+			recovery=&pollRecovery{ctx:ctx,wait:wait,cancel:cancel,cfg:c.s.cfg,points:append([]Point(nil),points...),interval:interval}
+			c.pollRecovery=recovery
+		}
 	}
 	c.stopPollLocked()
 	pctx, cancel := context.WithCancel(ctx)
@@ -324,6 +345,7 @@ func (c *Controller) StartPolling(ctx context.Context, points []Point, interval 
 				healthy := !c.closed && c.pollSeq == seq && c.snap.Generation == gen && c.snap.Polling && c.snap.State == "connected" && c.s != nil
 				c.mu.Unlock()
 				if !healthy || pctx.Err() != nil {
+					c.recoverPolling(recovery,gen)
 					return
 				}
 			}
@@ -338,4 +360,4 @@ func (c *Controller) StartPolling(ctx context.Context, points []Point, interval 
 	}()
 	return nil
 }
-func (c *Controller) StopPolling() { c.mu.Lock(); c.stopPollLocked(); c.mu.Unlock() }
+func (c *Controller) StopPolling() { c.mu.Lock(); c.cancelRecoveryLocked(); c.stopPollLocked(); c.mu.Unlock() }

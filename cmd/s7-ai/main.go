@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var version = "1.3.4"
+var version = "1.4.0"
 
 func main() {
 	smokeDir := flag.String("smoke-test", "", "验证自有回环演示并保存证据后退出")

@@ -233,6 +233,7 @@ func (d *Desktop) inputValues() map[string]string {
 	return values
 }
 func (d *Desktop) saveInputs(values map[string]string) {
+	if d.parent != nil { return }
 	p := d.app.Preferences()
 	for k, v := range values {
 		p.SetString("input."+k, v)

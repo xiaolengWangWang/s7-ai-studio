@@ -19,6 +19,9 @@ type Options struct {
 	Dial      func(context.Context, string, s7.Options) (device.Driver, error)
 }
 type Snapshot struct {
+	ConnectionDiagnosis ConnectionDiagnosis
+	AutoReconnect, Reconnecting bool
+	ControlVerification *ControlVerification
 	Revision, Generation                                                           uint64
 	State, Target, Family, DemoTarget, LastError, RecordDir, RecordError, Readback string
 	Polling                                                                        bool
@@ -49,6 +52,7 @@ type session struct {
 	pollTimingSeq uint64
 }
 type Controller struct {
+	pollRecovery *pollRecovery
 	mu          sync.Mutex
 	ops         sync.WaitGroup
 	closed      bool
@@ -131,6 +135,11 @@ func (c *Controller) Snapshot() Snapshot {
 		e := device.Event{Results: []device.EventResult{{Read: &r}}}
 		s.Results[i] = *e.Clone().Results[0].Read
 	}
+	if s.ControlVerification != nil {
+		r := *s.ControlVerification
+		r.Samples = append([]VerificationSample(nil), r.Samples...)
+		s.ControlVerification = &r
+	}
 	if s.WriteResult != nil {
 		r := *s.WriteResult
 		r.Segments = append([]device.WriteSegment(nil), r.Segments...)
@@ -181,6 +190,8 @@ func (c *Controller) detachLocked(state string) *session {
 	c.stopPollLocked()
 	c.s = nil
 	c.snap.Generation++
+	c.snap.ConnectionDiagnosis = ConnectionDiagnosis{}
+	c.snap.ControlVerification = nil
 	c.snap.State = state
 	c.snap.Connection = ConnectionInfo{}
 	c.snap.ReadingEach = false
@@ -206,6 +217,7 @@ func (c *Controller) Disconnect() error {
 	}
 	defer c.ops.Done()
 	c.mu.Lock()
+	c.cancelRecoveryLocked()
 	c.logLocked(LogInfo, LogConnection, "已断开连接", "SESSION_END", device.Event{})
 	s := c.detachLocked("disconnected")
 	c.mu.Unlock()
@@ -213,6 +225,10 @@ func (c *Controller) Disconnect() error {
 	return nil
 }
 func (c *Controller) Connect(ctx context.Context, cfg Config) error {
+	return c.connect(ctx,cfg,nil)
+}
+
+func (c *Controller) connect(ctx context.Context, cfg Config, recovery *pollRecovery) error {
 	p, o, e := cfg.validate()
 	if e != nil {
 		return e
@@ -226,6 +242,12 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 		c.mu.Unlock()
 		return errors.New("程序已关闭")
 	}
+	if recovery == nil {
+		c.cancelRecoveryLocked()
+	} else if c.pollRecovery != recovery || !c.snap.AutoReconnect || recovery.wait.Err() != nil || c.snap.State != "error" {
+		c.mu.Unlock()
+		return context.Canceled
+	}
 	old := c.detachLocked("connecting")
 	sctx, cancel := context.WithCancel(ctx)
 	s := &session{ctx: sctx, cancel: cancel, gate: make(chan struct{}, 1), cfg: cfg, p: p}
@@ -237,6 +259,7 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 		c.recordErrorLocked(e)
 	}
 	c.s = s
+	if recovery != nil { recovery.attempt = s }
 	c.snap.Target = cfg.Target
 	c.snap.Family = p.Family
 	c.snap.LastError = ""
@@ -247,6 +270,7 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 	c.snap.PollingTiming = PollingTiming{}
 	c.pollSamples = nil
 	connection := connectionInfo(cfg, p, o)
+	c.snap.ConnectionDiagnosis = newConnectionDiagnosis(cfg, connection, c.snap.Generation)
 	c.logLocked(LogInfo, LogConnection, fmt.Sprintf("正在连接 %s · %s · %s · 超时 %s",
 		cfg.Target, p.Family, connection.endpoint(), cfg.Timeout), "CONNECT_CONFIG", device.Event{})
 	c.mu.Unlock()
@@ -264,6 +288,7 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 			return
 		}
 		packet := event.Clone()
+		c.snap.ConnectionDiagnosis.observe(event)
 		if event.Dir == device.DirTX && handshakeStage(event.Operation) != "" {
 			connectionStage = event.Operation
 		}
@@ -327,7 +352,15 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 		}
 		return context.Canceled
 	}
+	if recovery != nil && (c.pollRecovery != recovery || recovery.wait.Err() != nil) {
+		c.detachLocked("disconnected")
+		c.mu.Unlock()
+		if d != nil { d.Close() }
+		c.end(s)
+		return context.Canceled
+	}
 	if e != nil {
+		c.snap.ConnectionDiagnosis.finish(e,0)
 		c.snap.State = "error"
 		hint := "未记录到 S7 握手。请核对 IP、端口和网络连通性。"
 		switch connectionStage {
@@ -349,6 +382,7 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 	s.d = d
 	c.snap.State = "connected"
 	connection.PDULength = d.Capabilities().PDULength
+	c.snap.ConnectionDiagnosis.finish(nil,connection.PDULength)
 	c.snap.Connection = connection
 	c.logLocked(LogInfo, LogConnection, fmt.Sprintf("已连接 %s · 协商 PDU %d 字节", cfg.Target, connection.PDULength), recorder.EventConnect, device.Event{})
 	c.mu.Unlock()
@@ -409,6 +443,7 @@ func (c *Controller) Close() error {
 	c.once.Do(func() {
 		c.mu.Lock()
 		c.closed = true
+		c.cancelRecoveryLocked()
 		s := c.detachLocked("closed")
 		demo, done := c.demo, c.demoDone
 		c.demo = nil

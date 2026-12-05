@@ -125,9 +125,9 @@ func (d *Desktop) refreshControlActions(ready, idle bool) {
 	visible(d.boolFalseBtn, isBool)
 	enable(d.boolTrueBtn, ready && idle)
 	enable(d.boolFalseBtn, ready && idle)
-	enabled := ready && idle && d.allowWrite.Checked && err == nil && (d.writeValue.Text != "" || isString)
+	enabled := ready && idle && !d.snapshot.Reconnecting && d.allowWrite.Checked && err == nil && (d.writeValue.Text != "" || isString)
 	enable(d.writeBtn, enabled)
-	visible(d.writeStatusScroll, d.allowWrite.Checked || d.snapshot.WriteResult != nil)
+	visible(d.writeStatusScroll, d.allowWrite.Checked || d.snapshot.WriteResult != nil || d.snapshot.ControlVerification != nil)
 }
 
 func (d *Desktop) setControlFields(address, kind string, count int) {
