@@ -210,8 +210,8 @@ func BenchmarkInsertBatchSameSession(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if err := r.insert(batch); err != nil {
-			b.Fatal(err)
+		if committed, err := r.insert(batch); err != nil || committed != len(batch) {
+			b.Fatalf("insert committed %d/%d records: %v", committed, len(batch), err)
 		}
 	}
 	b.ReportMetric(500, "packets/op")
