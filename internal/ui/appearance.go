@@ -31,6 +31,69 @@ func normalizeAppearance(mode string) string {
 	}
 }
 
+// Soft industrial colors cover the workspace and dialogs, not just the accent.
+func softRGB(rgb uint32) color.NRGBA {
+	return color.NRGBA{R: uint8(rgb >> 16), G: uint8(rgb >> 8), B: uint8(rgb), A: 0xff}
+}
+
+var softLightPalette = map[fyne.ThemeColorName]color.NRGBA{
+	theme.ColorNameBackground: softRGB(0xf3f5f4),
+	theme.ColorNameForeground: softRGB(0x34454d),
+	theme.ColorNameButton: softRGB(0xe3ebed),
+	theme.ColorNameInputBackground: softRGB(0xfbfcfb),
+	theme.ColorNameInputBorder: softRGB(0x819397),
+	theme.ColorNameHeaderBackground: softRGB(0xe4ebe9),
+	theme.ColorNameMenuBackground: softRGB(0xf7f9f8),
+	theme.ColorNameOverlayBackground: softRGB(0xf9faf9),
+	theme.ColorNameSeparator: softRGB(0xd2dddc),
+	theme.ColorNamePrimary: softRGB(0x526f82),
+	theme.ColorNameSuccess: softRGB(0x35684f),
+	theme.ColorNameWarning: softRGB(0x895425),
+	theme.ColorNameError: softRGB(0xa13e43),
+	theme.ColorNameHyperlink: softRGB(0x405f72),
+	theme.ColorNamePlaceHolder: softRGB(0x52636a),
+	theme.ColorNameDisabled: softRGB(0x7b898d),
+	theme.ColorNameDisabledButton: softRGB(0xe8edec),
+	theme.ColorNameHover: softRGB(0xdce7e9),
+	theme.ColorNamePressed: softRGB(0xd5e4e7),
+	theme.ColorNameSelection: softRGB(0xd5e4e7),
+	theme.ColorNameFocus: softRGB(0x526f82),
+	theme.ColorNameScrollBar: softRGB(0x879d9f),
+	theme.ColorNameForegroundOnPrimary: softRGB(0xffffff),
+	theme.ColorNameForegroundOnSuccess: softRGB(0xffffff),
+	theme.ColorNameForegroundOnWarning: softRGB(0xffffff),
+	theme.ColorNameForegroundOnError: softRGB(0xffffff),
+}
+
+var softDarkPalette = map[fyne.ThemeColorName]color.NRGBA{
+	theme.ColorNameBackground: softRGB(0x252f35),
+	theme.ColorNameForeground: softRGB(0xe0e8e7),
+	theme.ColorNameButton: softRGB(0x34434a),
+	theme.ColorNameInputBackground: softRGB(0x2c3940),
+	theme.ColorNameInputBorder: softRGB(0x778e95),
+	theme.ColorNameHeaderBackground: softRGB(0x34434a),
+	theme.ColorNameMenuBackground: softRGB(0x2e3b42),
+	theme.ColorNameOverlayBackground: softRGB(0x303e45),
+	theme.ColorNameSeparator: softRGB(0x485c64),
+	theme.ColorNamePrimary: softRGB(0xa1bcca),
+	theme.ColorNameSuccess: softRGB(0xb3d5bf),
+	theme.ColorNameWarning: softRGB(0xe9ca9f),
+	theme.ColorNameError: softRGB(0xf0b9bb),
+	theme.ColorNameHyperlink: softRGB(0xb4d0dd),
+	theme.ColorNamePlaceHolder: softRGB(0xbac9cb),
+	theme.ColorNameDisabled: softRGB(0x849497),
+	theme.ColorNameDisabledButton: softRGB(0x303b41),
+	theme.ColorNameHover: softRGB(0x384950),
+	theme.ColorNamePressed: softRGB(0x36474e),
+	theme.ColorNameSelection: softRGB(0x36474e),
+	theme.ColorNameFocus: softRGB(0xa1bcca),
+	theme.ColorNameScrollBar: softRGB(0x80969d),
+	theme.ColorNameForegroundOnPrimary: softRGB(0x26353b),
+	theme.ColorNameForegroundOnSuccess: softRGB(0x26353b),
+	theme.ColorNameForegroundOnWarning: softRGB(0x332e27),
+	theme.ColorNameForegroundOnError: softRGB(0x382b30),
+}
+
 func (t studioTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
 	switch t.mode {
 	case appearanceLight:
@@ -38,29 +101,12 @@ func (t studioTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) 
 	case appearanceDark:
 		variant = theme.VariantDark
 	}
-	// Industrial blue accent. Use high contrast semantic colors on both modes.
-	if variant == theme.VariantLight {
-		switch name {
-		case theme.ColorNamePrimary:
-			return color.NRGBA{R: 0x17, G: 0x50, B: 0x9c, A: 0xff}
-		case theme.ColorNameSuccess:
-			return color.NRGBA{R: 0x21, G: 0x70, B: 0x40, A: 0xff}
-		case theme.ColorNameWarning:
-			return color.NRGBA{R: 0x9a, G: 0x4b, B: 0x08, A: 0xff}
-		case theme.ColorNameError:
-			return color.NRGBA{R: 0xb9, G: 0x28, B: 0x30, A: 0xff}
-		}
-	} else {
-		switch name {
-		case theme.ColorNamePrimary:
-			return color.NRGBA{R: 0x47, G: 0x86, B: 0xd5, A: 0xff}
-		case theme.ColorNameSuccess:
-			return color.NRGBA{R: 0x75, G: 0xd5, B: 0xa2, A: 0xff}
-		case theme.ColorNameWarning:
-			return color.NRGBA{R: 0xff, G: 0xc3, B: 0x72, A: 0xff}
-		case theme.ColorNameError:
-			return color.NRGBA{R: 0xff, G: 0x97, B: 0x99, A: 0xff}
-		}
+	palette := softLightPalette
+	if variant == theme.VariantDark {
+		palette = softDarkPalette
+	}
+	if value, ok := palette[name]; ok {
+		return value
 	}
 	return t.Theme.Color(name, variant)
 }
