@@ -550,8 +550,8 @@ func TestReadbackMismatch(t *testing.T) {
 	d := &blockingDriver{}
 	c := newController(t, Options{Dial: func(context.Context, string, s7.Options) (device.Driver, error) { return d, nil }})
 	connect(t, c, "127.0.0.1:102")
-	if e := c.Write(context.Background(), WriteRequest{point, "123", c.Snapshot().Generation}, true); e != nil {
-		t.Fatal(e)
+	if e := c.Write(context.Background(), WriteRequest{point, "123", c.Snapshot().Generation}, true); e == nil || !strings.Contains(e.Error(), "读回不一致") {
+		t.Fatalf("expected readback mismatch error, got %v", e)
 	}
 	if c.Snapshot().Readback != "不一致" {
 		t.Fatal("mismatch reported as confirmed")

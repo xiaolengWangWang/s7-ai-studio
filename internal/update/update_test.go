@@ -184,7 +184,7 @@ func TestInstallZip(t *testing.T) {
 	pkg := filepath.Join(t.TempDir(), "p.zip")
 	writeZip(t, pkg, map[string]string{
 		"S7AIStudio-9.9.9-Windows-x64/S7AIStudio.exe": "new exe",
-		"S7AIStudio-9.9.9-Windows-x64/modbus-cli.exe": "new cli",
+		"S7AIStudio-9.9.9-Windows-x64/VERSION.txt": "new cli",
 		"S7AIStudio-9.9.9-Windows-x64/README.txt":     "new readme",
 	})
 	exe, err := installZip(pkg, dir)
@@ -195,7 +195,7 @@ func TestInstallZip(t *testing.T) {
 		t.Errorf("重启路径 %s", exe)
 	}
 	for name, want := range map[string]string{
-		"S7AIStudio.exe": "new exe", "modbus-cli.exe": "new cli", "README.txt": "new readme",
+		"S7AIStudio.exe": "new exe", "VERSION.txt": "new cli", "README.txt": "new readme",
 		"S7AIStudio.exe.old": "old exe", "我的工作区.json": "keep",
 	} {
 		if got := readFile(t, filepath.Join(dir, name)); got != want {
@@ -220,6 +220,10 @@ func TestInstallZipRejectsBadPackages(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"没有主程序":   {"top/README.txt": "x"},
 		"路径穿越出目录": {"top/../../evil.exe": "x", "top/S7AIStudio.exe": "new"},
+		"Windows 反斜杠": {`top/..\evil.exe`: "x", "top/S7AIStudio.exe": "new"},
+		"额外文件": {"top/other.exe": "x", "top/S7AIStudio.exe": "new"},
+		"大小写冲突": {"top/s7aistudio.exe": "x", "top/S7AIStudio.exe": "new"},
+		"不同顶层目录": {"other/README.txt": "x", "top/S7AIStudio.exe": "new"},
 	} {
 		pkg := filepath.Join(t.TempDir(), "p.zip")
 		writeZip(t, pkg, files)

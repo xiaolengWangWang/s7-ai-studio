@@ -262,6 +262,11 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 	if e != nil {
 		c.failure(s, e)
 	}
+	// Keep the protocol acknowledgement separate from verification of the
+	// actual PLC value. Do not retry writes on a mismatch or failed readback.
+	if result.State == "CONFIRMED" && readback != "一致" {
+		return errors.Join(writeErr, e, fmt.Errorf("写入已确认，但读回%s", readback))
+	}
 	return errors.Join(writeErr, e)
 }
 func (c *Controller) StartPolling(ctx context.Context, points []Point, interval time.Duration) error {

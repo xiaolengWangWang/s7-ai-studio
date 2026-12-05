@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -30,34 +29,55 @@ func installZip(pkg, dir string) (string, error) {
 	defer z.Close()
 
 	stage := filepath.Join(dir, stageDir)
-	os.RemoveAll(stage)
-	if err := os.MkdirAll(stage, 0o755); err != nil {
+	if err := os.RemoveAll(stage); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(stage, 0o755); err != nil {
 		return "", fmt.Errorf("程序目录不能写入（%w），请手动下载解压", err)
 	}
 	defer os.RemoveAll(stage)
 
-	var files []string // 相对 dir 的路径
+	// Current release packages contain only these flat regular files. Apply
+	// the same policy on every host, including Windows path semantics.
+	allowed := map[string]bool{mainExe: true, "README.txt": true, "VERSION.txt": true}
+	seen := make(map[string]bool)
+	var files []string
+	var root string
+	var total uint64
+	const maxUncompressed = 512 << 20
+	if len(z.File) > 4 {
+		return "", errors.New("安装包文件数量超出限制")
+	}
 	for _, f := range z.File {
-		name := f.Name
-		if i := strings.IndexByte(name, '/'); i >= 0 {
-			name = name[i+1:] // 去掉顶层目录
-		}
-		if name == "" || strings.HasSuffix(name, "/") {
-			continue
-		}
-		clean := path.Clean(name)
-		if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, ":") {
+		if strings.ContainsAny(f.Name, "\\:\x00") {
 			return "", fmt.Errorf("安装包里的路径不安全：%s", f.Name)
 		}
-		dst := filepath.Join(stage, filepath.FromSlash(clean))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return "", err
+		if f.FileInfo().IsDir() {
+			dirName := strings.TrimSuffix(f.Name, "/")
+			if dirName == "" || dirName == "." || dirName == ".." || strings.Contains(dirName, "/") || (root != "" && root != dirName) {
+				return "", fmt.Errorf("安装包目录不安全：%s", f.Name)
+			}
+			root = dirName
+			continue
 		}
+		top, name, ok := strings.Cut(f.Name, "/")
+		if !ok || top == "" || top == "." || top == ".." || (root != "" && root != top) ||
+			!allowed[name] || seen[name] || !f.Mode().IsRegular() {
+			return "", fmt.Errorf("安装包包含不允许的文件：%s", f.Name)
+		}
+		root = top
+		seen[name] = true
+		if f.UncompressedSize64 > maxUncompressed-total {
+			return "", errors.New("安装包解压大小超出限制")
+		}
+		total += f.UncompressedSize64
+		dst := filepath.Join(stage, name)
 		if err := extract(f, dst); err != nil {
 			return "", err
 		}
-		files = append(files, filepath.FromSlash(clean))
+		files = append(files, name)
 	}
+
 	found := false
 	for _, f := range files {
 		if strings.EqualFold(f, mainExe) {
@@ -88,13 +108,20 @@ func installZip(pkg, dir string) (string, error) {
 			return "", err
 		}
 		m := moved{target: target}
-		if _, err := os.Stat(target); err == nil {
+		if info, err := os.Lstat(target); err == nil {
+			if !info.Mode().IsRegular() {
+				rollback()
+				return "", fmt.Errorf("安装目标不是普通文件：%s", rel)
+			}
 			m.old = target + oldSuffix
 			os.Remove(m.old) // 上次更新留下、还没删掉的
 			if err := os.Rename(target, m.old); err != nil {
 				rollback()
 				return "", fmt.Errorf("不能替换 %s（%w），请关掉占用它的程序后再试，或手动下载", rel, err)
 			}
+		} else if !os.IsNotExist(err) {
+			rollback()
+			return "", err
 		}
 		done = append(done, m)
 		if err := os.Rename(filepath.Join(stage, rel), target); err != nil {
@@ -115,7 +142,10 @@ func extract(f *zip.File, dst string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(w, r); err != nil {
+	if n, err := io.Copy(w, io.LimitReader(r, int64(f.UncompressedSize64)+1)); err != nil || uint64(n) != f.UncompressedSize64 {
+		if err == nil {
+			err = errors.New("安装包文件实际长度与声明不一致")
+		}
 		w.Close()
 		return err
 	}
