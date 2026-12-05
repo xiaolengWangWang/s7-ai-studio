@@ -56,3 +56,23 @@ func TestWorkspaceMenusAndCommonOperations(t *testing.T) {
 		t.Fatal("theme menu state not synchronized")
 	}
 }
+
+func TestWorkspaceMenuListsAllTenThemes(t *testing.T) {
+	d, _ := desktop(t, "")
+	menu := d.win.MainMenu()
+	if findMenuItem(menu, appearanceSystem) == nil {
+		t.Fatal("missing follow-system theme")
+	}
+	for _, id := range appearanceThemeIDs {
+		label := appearancePalettes[id].label
+		item := findMenuItem(menu, label)
+		if item == nil || item.Action == nil {
+			t.Errorf("missing theme menu item %q", label)
+		}
+	}
+	item := findMenuItem(menu, appearancePalettes[appearanceSeaSaltBlue].label)
+	item.Action()
+	if d.appearance.selector.Selected != appearanceSeaSaltBlue || !item.Checked {
+		t.Fatal("theme menu did not switch live or synchronize checked state")
+	}
+}

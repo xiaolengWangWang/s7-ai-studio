@@ -114,3 +114,67 @@ func TestSoftThemeSemanticContrast(t *testing.T) {
 		}
 	}
 }
+
+func TestAppearanceSupportsTenSoftPalettes(t *testing.T) {
+	if len(appearancePalettes) != 10 || len(appearanceThemeIDs) != 10 {
+		t.Fatalf("got %d palettes and %d ids, want exactly ten", len(appearancePalettes), len(appearanceThemeIDs))
+	}
+	seen := map[string]bool{}
+	for _, id := range appearanceThemeIDs {
+		palette, ok := appearancePalettes[id]
+		if !ok || palette.label == "" || seen[id] {
+			t.Fatalf("invalid or duplicate theme id %q", id)
+		}
+		seen[id] = true
+		if normalizeAppearance(id) != id {
+			t.Errorf("theme %q was not normalized", id)
+		}
+	}
+}
+
+func TestAppearanceMigratesLegacyPreferences(t *testing.T) {
+	for old, want := range map[string]string{
+		"浅色": appearanceCloudGray,
+		"深色": appearanceDeepSeaNight,
+		"跟随系统": appearanceSystem,
+	} {
+		if got := normalizeAppearance(old); got != want {
+			t.Errorf("normalizeAppearance(%q) = %q, want %q", old, got, want)
+		}
+	}
+}
+
+func TestAllSoftThemePalettesMeetSemanticContrast(t *testing.T) {
+	for id, palette := range appearancePalettes {
+		for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+			colors := palette.light
+			if variant == theme.VariantDark {
+				colors = palette.dark
+			}
+			for _, fg := range []fyne.ThemeColorName{theme.ColorNameForeground, theme.ColorNameSuccess, theme.ColorNameWarning, theme.ColorNameError, theme.ColorNameHyperlink, theme.ColorNamePlaceHolder} {
+				for _, bg := range []fyne.ThemeColorName{theme.ColorNameBackground, theme.ColorNameInputBackground, theme.ColorNameOverlayBackground, theme.ColorNameHeaderBackground, theme.ColorNameButton, theme.ColorNameSelection, theme.ColorNameMenuBackground, theme.ColorNameHover, theme.ColorNamePressed} {
+					if ratio := paletteContrast(colors[fg], colors[bg]); ratio < 4.5 {
+						t.Errorf("%s %v: %s on %s contrast %.2f < 4.5", id, variant, fg, bg, ratio)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestAppearanceMigratesAndPersistsStablePreference(t *testing.T) {
+	d, _ := desktop(t, "")
+	d.app.Preferences().SetString(appearanceKey, "浅色")
+	controls := newAppearanceControls(d.app)
+	if controls.selector.Selected != appearanceCloudGray || d.app.Preferences().String(appearanceKey) != appearanceCloudGray {
+		t.Fatalf("legacy preference not migrated: selected=%q stored=%q", controls.selector.Selected, d.app.Preferences().String(appearanceKey))
+	}
+	controls.selector.SetSelected(appearanceLavenderPurple)
+	if d.app.Preferences().String(appearanceKey) != appearanceLavenderPurple {
+		t.Fatalf("new theme preference not persisted: %q", d.app.Preferences().String(appearanceKey))
+	}
+	th, ok := d.app.Settings().Theme().(studioTheme)
+	if !ok || th.mode != appearanceLavenderPurple || th.Theme == nil {
+		t.Fatal("selected theme was not applied while retaining platform theme")
+	}
+}
