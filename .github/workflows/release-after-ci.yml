@@ -1,0 +1,146 @@
+name: release after verified main CI
+
+on:
+  workflow_run:
+    workflows: ["test"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Gate release commit and version
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import pathlib,re; s=pathlib.Path("cmd/s7-ai/main.go").read_text(encoding="utf-8"); m=re.search(r"(?m)^var version = \"([0-9]+\.[0-9]+\.[0-9]+)\"",s); print(m.group(1) if m else "")')"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          SUBJECT="$(git log -1 --format=%s "$HEAD_SHA")"
+          if [[ "$SUBJECT" != "release(v$VERSION)"* ]]; then
+            echo "Commit is not an explicit release commit; skip publishing."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git ls-remote --exit-code origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "Tag v$VERSION already exists; refusing to overwrite it."
+            exit 1
+          fi
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists; refusing to overwrite it."
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+
+      - name: Download the exact tested Windows artifacts
+        if: steps.gate.outputs.should_release == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-gui-package --dir dist/release-ci/windows
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows7-gui-package --dir dist/release-ci/windows7
+
+      - name: Verify commit, package structure, PE architecture and SHA-256
+        if: steps.gate.outputs.should_release == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, io, json, os, pathlib, re, struct, zipfile
+          version = os.environ['VERSION']
+          commit = os.environ['HEAD_SHA']
+          root = pathlib.Path('dist/release-ci')
+          builds = [
+              ('windows', f'S7AIStudio-{version}-Windows-x64.zip', None),
+              ('windows7', f'S7AIStudio-{version}-Windows7-x64.zip', 'Windows 7 SP1 x64'),
+          ]
+          checksums = []
+          for folder, name, target in builds:
+              directory = root / folder
+              manifest = json.loads((directory / 'build-manifest.json').read_text(encoding='utf-8-sig'))
+              assert manifest['commit'] == commit
+              assert manifest['version'] == version and manifest['dirty'] is False
+              assert manifest['zip'] == name
+              if target:
+                  assert manifest['target'] == target
+                  assert manifest['goVersion'].startswith('go version go1.26.7')
+              archive_bytes = (directory / name).read_bytes()
+              digest = hashlib.sha256(archive_bytes).hexdigest()
+              assert len(archive_bytes) == manifest['bytes']
+              assert digest == manifest['sha256']
+              assert (directory / 'SHA256SUMS.txt').read_text().strip() == f'{digest}  {name}'
+              with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+                  prefix = name[:-4] + '/'
+                  expected_entries = sorted(prefix + item for item in ('S7AIStudio.exe', 'README.txt', 'VERSION.txt'))
+                  assert sorted(archive.namelist()) == expected_entries
+                  exe = archive.read(prefix + 'S7AIStudio.exe')
+                  assert exe.startswith(b'MZ')
+                  assert hashlib.sha256(exe).hexdigest() == manifest['exeSha256']
+                  pe = struct.unpack_from('<I', exe, 0x3c)[0]
+                  assert exe[pe:pe + 4] == b'PE\0\0'
+                  machine = struct.unpack_from('<H', exe, pe + 4)[0]
+                  optional_magic = struct.unpack_from('<H', exe, pe + 24)[0]
+                  subsystem = struct.unpack_from('<H', exe, pe + 24 + 68)[0]
+                  assert machine == 0x8664 and optional_magic == 0x20b and subsystem == 2
+                  assert archive.read(prefix + 'VERSION.txt').decode('utf-8-sig').strip() == version
+                  if target:
+                      readme = archive.read(prefix + 'README.txt').decode('utf-8-sig')
+                      assert target in readme
+                      assert 'KB2999226' in readme and 'KB2533623' in readme
+                      assert '兼容版请通过解压新的 Windows 7 兼容包进行手动升级。' in readme
+              checksums.append((name, digest))
+          checksum_path = root / f'S7AIStudio-{version}-SHA256SUMS.txt'
+          checksum_path.write_text(''.join(f'{digest}  {name}\n' for name, digest in checksums), encoding='utf-8')
+          notes = pathlib.Path(f'docs/releases/v{version}.md')
+          assert notes.is_file(), f'Release notes not found: {notes}'
+          body = notes.read_text(encoding='utf-8')
+          body += '\n\n## Release assets SHA-256\n\n'
+          body += ''.join(f'- `{name}`: `{digest}`\n' for name, digest in checksums)
+          (root / f'S7AIStudio-{version}-RELEASE-NOTES.md').write_text(body, encoding='utf-8')
+          print(json.dumps({'version': version, 'commit': commit, 'checksums': checksums}, ensure_ascii=False))
+          PY
+          echo "WINDOWS_ZIP=dist/release-ci/windows/S7AIStudio-$VERSION-Windows-x64.zip" >> "$GITHUB_ENV"
+          echo "WINDOWS7_ZIP=dist/release-ci/windows7/S7AIStudio-$VERSION-Windows7-x64.zip" >> "$GITHUB_ENV"
+          echo "CHECKSUM_FILE=dist/release-ci/S7AIStudio-$VERSION-SHA256SUMS.txt" >> "$GITHUB_ENV"
+          echo "RELEASE_NOTES=dist/release-ci/S7AIStudio-$VERSION-RELEASE-NOTES.md" >> "$GITHUB_ENV"
+
+      - name: Publish both verified Windows packages
+        if: steps.gate.outputs.should_release == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" "$WINDOWS_ZIP" "$WINDOWS7_ZIP" "$CHECKSUM_FILE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$HEAD_SHA" \
+            --title "S7 AI Studio v$VERSION" \
+            --notes-file "$RELEASE_NOTES"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" > /tmp/release.json
+          jq -e --arg tag "v$VERSION" '.tag_name == $tag and .draft == false and .prerelease == false' /tmp/release.json
+          jq -e --arg name "S7AIStudio-$VERSION-Windows-x64.zip" '.assets | any(.name == $name and .state == "uploaded")' /tmp/release.json
+          jq -e --arg name "S7AIStudio-$VERSION-Windows7-x64.zip" '.assets | any(.name == $name and .state == "uploaded")' /tmp/release.json
+          jq -e --arg name "S7AIStudio-$VERSION-SHA256SUMS.txt" '.assets | any(.name == $name and .state == "uploaded")' /tmp/release.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' | grep -Fx "v$VERSION"
