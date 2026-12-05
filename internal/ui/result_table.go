@@ -58,8 +58,10 @@ func (t *pointClickTracker) mouseDown(position fyne.Position, now time.Time) (in
 // double-click recognition. Single clicks continue to select rows normally.
 type resultTable struct {
 	*widget.Table
-	tracker       pointClickTracker
-	onDoubleClick func(visibleRow int)
+	tracker         pointClickTracker
+	onDoubleClick   func(visibleRow int)
+	pendingDouble   bool
+	pendingDoubleRow int
 }
 
 func newResultTable(length func() (rows int, cols int), create func() fyne.CanvasObject, update func(widget.TableCellID, fyne.CanvasObject)) *resultTable {
@@ -70,19 +72,37 @@ func newResultTable(length func() (rows int, cols int), create func() fyne.Canva
 }
 
 func (t *resultTable) MouseDown(event *desktopdriver.MouseEvent) {
+	t.pendingDouble = false
 	if event.Button != desktopdriver.MouseButtonPrimary {
 		t.Table.MouseDown(event)
 		return
 	}
 
 	row, double := t.tracker.mouseDown(event.Position, time.Now())
-	if !double {
+	if double {
+		t.pendingDouble = true
+		t.pendingDoubleRow = row
+	} else {
 		// Clear the old selection so a repeated click on the same cell still
 		// produces OnSelected and refreshes the selected-row tracker.
 		t.Table.UnselectAll()
 	}
 	t.Table.MouseDown(event)
-	if double && t.onDoubleClick != nil {
+}
+
+// Tapped validates the second click against the actual cell hit. This avoids
+// opening the previously selected point when a near-boundary second click lands
+// on a header, blank area, or a different data row.
+func (t *resultTable) Tapped(event *fyne.PointEvent) {
+	if !t.pendingDouble {
+		t.Table.Tapped(event)
+		return
+	}
+	row := t.pendingDoubleRow
+	t.pendingDouble = false
+	t.Table.UnselectAll()
+	t.Table.Tapped(event)
+	if t.tracker.selectedRow == row && t.onDoubleClick != nil {
 		t.onDoubleClick(row)
 	}
 }

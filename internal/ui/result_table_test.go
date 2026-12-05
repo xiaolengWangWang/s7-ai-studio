@@ -79,20 +79,16 @@ func TestDoubleClickRejectsStaleFilteredSnapshotIndex(t *testing.T) {
 }
 
 func TestResultTableDoubleClickReportsSelectedVisibleRow(t *testing.T) {
-	table := newResultTable(nil, nil, nil)
+	table := newHitTestResultTable(t)
 	selected := -1
 	table.onDoubleClick = func(row int) { selected = row }
-	event := &desktopdriver.MouseEvent{
-		PointEvent: fyne.PointEvent{Position: fyne.NewPos(18, 24)},
-		Button:     desktopdriver.MouseButtonPrimary,
-	}
+	position := fyne.NewPos(10, 25)
 
-	table.MouseDown(event)
-	table.selectRow(3) // The first tap's OnSelected callback records its visible row.
-	table.MouseDown(event)
+	tapResultTableAt(table, position)
+	tapResultTableAt(table, position)
 
-	if selected != 3 {
-		t.Fatalf("double-click selected row %d, want visible row 3", selected)
+	if selected != 0 {
+		t.Fatalf("double-click selected visible row %d, want row 0", selected)
 	}
 }
 
