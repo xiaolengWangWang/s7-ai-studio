@@ -21,6 +21,7 @@ import (
 const schema = `
 CREATE TABLE IF NOT EXISTS sessions (
 	id         INTEGER PRIMARY KEY,
+	session_uid TEXT NOT NULL DEFAULT '',
 	started_at INTEGER NOT NULL, -- Unix 毫秒
 	ended_at   INTEGER,          -- 断开时间；NULL 表示没有正常断开
 	protocol   TEXT    NOT NULL, -- MODBUS_TCP、RTU_OVER_TCP、ASCII_OVER_TCP、MODBUS_RTU、MODBUS_ASCII
@@ -60,9 +61,43 @@ CREATE TABLE IF NOT EXISTS events (
 	data_codec INTEGER NOT NULL DEFAULT 0,
 	rx         BLOB                         -- 收到的原始响应，超时为空
 );
+CREATE TABLE IF NOT EXISTS packet_payloads (
+	packet_id INTEGER PRIMARY KEY REFERENCES packets(id) ON DELETE CASCADE,
+	raw_bytes BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS event_payloads (
+	event_id INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+	tx_bytes BLOB,
+	rx_bytes BLOB
+);
+CREATE TABLE IF NOT EXISTS schema_migrations (
+	version INTEGER PRIMARY KEY,
+	applied_at INTEGER NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(detail, tokenize='unicode61', content='');
+CREATE VIEW IF NOT EXISTS v_events_readable AS
+SELECT e.id, e.session_id, s.session_uid, s.protocol, s.target, e.time, e.kind, e.detail, e.window, e.analysis,
+       COALESCE(hex(ep.tx_bytes), hex(e.tx), '') AS tx_hex,
+       COALESCE(hex(ep.rx_bytes), hex(e.rx), '') AS rx_hex, e.data_codec
+FROM events e JOIN sessions s ON s.id=e.session_id
+LEFT JOIN event_payloads ep ON ep.event_id=e.id;
+CREATE VIEW IF NOT EXISTS v_session_stats AS
+SELECT s.id AS session_id, s.session_uid, s.protocol, s.target, s.started_at, s.ended_at,
+       COUNT(p.id) AS total_frames,
+       SUM(CASE WHEN p.status NOT IN ('SENT','SUCCESS') THEN 1 ELSE 0 END) AS error_frames,
+       COALESCE(AVG(NULLIF(p.rtt_us,0))/1000.0,0) AS avg_rtt_ms,
+       COALESCE(MAX(p.rtt_us)/1000.0,0) AS max_rtt_ms
+FROM sessions s LEFT JOIN packets p ON p.session_id=s.id AND p.direction='RX'
+GROUP BY s.id;
+CREATE VIEW IF NOT EXISTS v_recent_errors AS
+SELECT p.id, s.session_uid, s.protocol, s.target, p.time, p.direction, p.status, p.operation, p.error
+FROM packets p JOIN sessions s ON s.id=p.session_id
+WHERE p.status NOT IN ('SENT','SUCCESS') ORDER BY p.id DESC LIMIT 500;
 CREATE INDEX IF NOT EXISTS sessions_recent ON sessions(started_at DESC, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_uid ON sessions(session_uid) WHERE session_uid <> '';
 CREATE INDEX IF NOT EXISTS packets_session ON packets(session_id, id);
 CREATE INDEX IF NOT EXISTS packets_time ON packets(time);
+CREATE INDEX IF NOT EXISTS packets_session_status ON packets(session_id, status, id DESC) WHERE status NOT IN ('SENT','SUCCESS');
 CREATE INDEX IF NOT EXISTS events_session ON events(session_id, id);
 `
 
@@ -264,6 +299,7 @@ func migrate(db *sql.DB) error {
 		{"packets", "raw_codec", "INTEGER NOT NULL DEFAULT 0"},
 		{"packets", "operation", "TEXT NOT NULL DEFAULT ''"},
 		{"packets", "metadata", "TEXT NOT NULL DEFAULT ''"},
+		{"sessions", "session_uid", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if have[c.table] == nil {
 			columns, err := queryColumns(query, c.table)
@@ -279,8 +315,15 @@ func migrate(db *sql.DB) error {
 			have[c.table][c.name] = true
 		}
 	}
+	if _, err := conn.ExecContext(ctx, `UPDATE sessions SET session_uid = 'legacy-' || id WHERE session_uid = ''`); err != nil { return err }
+	if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(1, CAST(strftime('%s','now') AS INTEGER)*1000)`); err != nil { return err }
 	_, err = conn.ExecContext(ctx, "COMMIT")
 	return err
+}
+
+func tableExists(db *sql.DB, table string) bool {
+	var n int
+	return db.QueryRow(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n) == nil
 }
 
 func databaseColumns(db *sql.DB, table string) (map[string]bool, error) {
@@ -397,11 +440,14 @@ func (r *Recorder) insertBatch(batch []item) error {
 	}
 	defer tx.Rollback()
 	st, err := tx.Prepare(`INSERT INTO packets (session_id, time, request_id, direction, protocol, slave, tx_id, function,
-		address, count, raw, status, rtt_us, error, connection_id, raw_codec, operation, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		address, count, raw, status, rtt_us, error, connection_id, raw_codec, operation, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	payloadSt, err := tx.Prepare(`INSERT INTO packet_payloads(packet_id, raw_bytes) VALUES (?, ?)`) 
+	if err != nil { return err }
+	defer payloadSt.Close()
 	for _, it := range batch {
 		p := it.p
 		raw, codec, err := encodeData(p.Raw)
@@ -416,9 +462,12 @@ func (r *Recorder) insertBatch(batch []item) error {
 		if p.Legacy != nil {
 			legacy = *p.Legacy
 		}
-		if _, err := st.Exec(it.session, p.Time.UnixMicro(), p.RequestID, string(p.Dir), string(p.Protocol), legacy.Slave, legacy.TxID,
-			legacy.Function, legacy.Address, legacy.Count, raw, string(p.Status), p.RTT.Microseconds(), p.Error, p.ConnectionID, codec, p.Operation, meta); err != nil {
-			return err
+		res, err := st.Exec(it.session, p.Time.UnixMicro(), p.RequestID, string(p.Dir), string(p.Protocol), legacy.Slave, legacy.TxID,
+			legacy.Function, legacy.Address, legacy.Count, string(p.Status), p.RTT.Microseconds(), p.Error, p.ConnectionID, codec, p.Operation, meta)
+		if err != nil { return err }
+		if p.Raw != nil {
+			id, err := res.LastInsertId(); if err != nil { return err }
+			if _, err := payloadSt.Exec(id, raw); err != nil { return err }
 		}
 	}
 	return tx.Commit()
@@ -477,7 +526,9 @@ func (r *Recorder) StartSession(mode device.Protocol, target string, window int)
 	if err != nil {
 		return 0, err
 	}
-	s := sessionRecord{start: time.Now().UnixMilli(), protocol: string(mode), target: target, window: window}
+	uid, err := newSessionUID()
+	if err != nil { return 0, err }
+	s := sessionRecord{uid: uid, start: time.Now().UnixMilli(), protocol: string(mode), target: target, window: window}
 	err = r.writeLocked(func() error { return s.insert(r.db, id) })
 	if err != nil {
 		return 0, err
@@ -554,12 +605,19 @@ func (r *Recorder) Log(session int64, e Event) error {
 		e.Time = time.Now()
 	}
 	return r.writeLocked(func() error {
-		if err := r.ensureSessionLocked(session); err != nil {
-			return err
+		if err := r.ensureSessionLocked(session); err != nil { return err }
+		tx, err := r.db.Begin()
+		if err != nil { return err }
+		defer tx.Rollback()
+		res, err := tx.Exec(`INSERT INTO events (session_id, time, kind, detail, window, analysis, tx, rx, data_codec) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
+			session, e.Time.UnixMilli(), e.Kind, stored.text(stored.detail, eventDetail), e.Window, stored.text(stored.analysis, eventAnalysis), stored.codec)
+		if err != nil { return err }
+		id, err := res.LastInsertId(); if err != nil { return err }
+		if stored.tx != nil || stored.rx != nil {
+			if _, err := tx.Exec(`INSERT INTO event_payloads(event_id, tx_bytes, rx_bytes) VALUES (?, ?, ?)`, id, stored.tx, stored.rx); err != nil { return err }
 		}
-		_, err := r.db.Exec(`INSERT INTO events (session_id, time, kind, detail, window, analysis, tx, rx, data_codec) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			session, e.Time.UnixMilli(), e.Kind, stored.text(stored.detail, eventDetail), e.Window, stored.text(stored.analysis, eventAnalysis), stored.tx, stored.rx, stored.codec)
-		return err
+		if e.Detail != "" { if _, err := tx.Exec(`INSERT INTO events_fts(rowid, detail) VALUES (?, ?)`, id, e.Detail); err != nil { return err } }
+		return tx.Commit()
 	})
 }
 
@@ -586,8 +644,11 @@ func (r *Recorder) events(session int64, limit int) ([]Event, error) {
 		}
 		return fallback
 	}
-	rows, err := db.Query(`SELECT time, kind, detail, `+optional("window", "0")+`, `+optional("analysis", "''")+`, `+optional("tx", "NULL")+`, `+optional("rx", "NULL")+`, `+codecColumn+`
-		FROM events WHERE session_id = ? ORDER BY id DESC LIMIT ?`, session, limit)
+	txExpr, rxExpr := optional("tx", "NULL"), optional("rx", "NULL")
+	from := "events e"
+	if tableExists(db, "event_payloads") { from += " LEFT JOIN event_payloads ep ON ep.event_id=e.id"; txExpr = "COALESCE(ep.tx_bytes,e."+txExpr+")"; rxExpr = "COALESCE(ep.rx_bytes,e."+rxExpr+")" }
+	rows, err := db.Query(`SELECT e.time, e.kind, e.detail, e.`+optional("window", "0")+`, e.`+optional("analysis", "''")+`, `+txExpr+`, `+rxExpr+`, e.`+codecColumn+`
+		FROM `+from+` WHERE e.session_id = ? ORDER BY e.id DESC LIMIT ?`, session, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -615,6 +676,7 @@ func (r *Recorder) events(session int64, limit int) ([]Event, error) {
 // Session 是一次连接的概况。
 type Session struct {
 	ID          int64
+	UID         string
 	Start, End  time.Time // End 为零值表示进行中或没有正常断开
 	Protocol    device.Protocol
 	Target      string
@@ -630,13 +692,17 @@ func (r *Recorder) Sessions(limit int) ([]Session, error) {
 	r.dbMu.RLock()
 	defer r.dbMu.RUnlock()
 	db := r.reader()
+	columns, err := databaseColumns(db, "sessions")
+	if err != nil { return nil, err }
+	uidColumn := "''"
+	if columns["session_uid"] { uidColumn = "session_uid" }
 	// LIMIT first keeps summary work proportional to the selected sessions,
 	// instead of scanning every archived packet before selecting recent ones.
 	rows, err := db.Query(`WITH recent AS (
-		SELECT id, started_at, ended_at, protocol, target, window FROM sessions
+		SELECT id, `+uidColumn+` AS session_uid, started_at, ended_at, protocol, target, window FROM sessions
 		ORDER BY started_at DESC, id DESC LIMIT ?
 	)
-		SELECT s.id, s.started_at, s.ended_at, s.protocol, s.target, s.window,
+		SELECT s.id, s.session_uid, s.started_at, s.ended_at, s.protocol, s.target, s.window,
 		(SELECT COUNT(*) FROM packets p WHERE p.session_id = s.id),
 		(SELECT COUNT(*) FROM packets p WHERE p.session_id = s.id AND p.status NOT IN ('SENT', 'SUCCESS')),
 		(SELECT COUNT(*) FROM events e WHERE e.session_id = s.id AND e.kind = 'DISCONNECT'),
@@ -651,7 +717,7 @@ func (r *Recorder) Sessions(limit int) ([]Session, error) {
 		var s Session
 		var start int64
 		var end sql.NullInt64
-		if err := rows.Scan(&s.ID, &start, &end, &s.Protocol, &s.Target, &s.Window, &s.Packets, &s.Errors, &s.Disconnects, &s.Faults); err != nil {
+		if err := rows.Scan(&s.ID, &s.UID, &start, &end, &s.Protocol, &s.Target, &s.Window, &s.Packets, &s.Errors, &s.Disconnects, &s.Faults); err != nil {
 			return nil, err
 		}
 		s.Start = time.UnixMilli(start)
@@ -676,6 +742,9 @@ func (r *Recorder) Packets(session int64, limit int) ([]device.Event, error) {
 	if columns["connection_id"] {
 		connectionColumn = "connection_id"
 	}
+	rawExpr := "p.raw"
+	from := "packets p"
+	if tableExists(db, "packet_payloads") { from += " LEFT JOIN packet_payloads pp ON pp.packet_id=p.id"; rawExpr = "COALESCE(pp.raw_bytes,p.raw)" }
 	codecColumn := "0"
 	if columns["raw_codec"] {
 		codecColumn = "raw_codec"
@@ -687,8 +756,8 @@ func (r *Recorder) Packets(session int64, limit int) ([]device.Event, error) {
 	if columns["metadata"] {
 		metadataColumn = "metadata"
 	}
-	rows, err := db.Query(`SELECT time, request_id, direction, protocol, slave, tx_id, function, address, count, raw,
-		status, rtt_us, error, `+connectionColumn+`, `+codecColumn+`, `+operationColumn+`, `+metadataColumn+` FROM packets WHERE session_id = ? ORDER BY id DESC LIMIT ?`, session, limit)
+	rows, err := db.Query(`SELECT p.time, p.request_id, p.direction, p.protocol, p.slave, p.tx_id, p.function, p.address, p.count, `+rawExpr+`,
+		p.status, p.rtt_us, p.error, `+connectionColumn+`, `+codecColumn+`, `+operationColumn+`, `+metadataColumn+` FROM `+from+` WHERE p.session_id = ? ORDER BY p.id DESC LIMIT ?`, session, limit)
 	if err != nil {
 		return nil, err
 	}

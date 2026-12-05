@@ -38,7 +38,7 @@ func TestCompressedPayloadsPersistAndReadBack(t *testing.T) {
 	}
 	defer db.Close()
 	var stored int
-	if err := db.QueryRow("SELECT length(raw) FROM packets WHERE session_id = ?", id).Scan(&stored); err != nil {
+	if err := db.QueryRow("SELECT length(raw_bytes) FROM packet_payloads WHERE packet_id=(SELECT id FROM packets WHERE session_id = ?)", id).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	if stored >= len(raw)/2 {

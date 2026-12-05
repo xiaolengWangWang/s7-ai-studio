@@ -63,9 +63,7 @@ func TestDailyFilesRollOverAtMidnight(t *testing.T) {
 	if got := filepath.Base(r.Path()); got != "packets-20261011-001.sqlite3" {
 		t.Fatalf("同一天重新打开应接着写 %s", got)
 	}
-	r.dbMu.Lock()
 	err = r.rotateLocked() // 写满时换下一个编号
-	r.dbMu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}

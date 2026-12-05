@@ -23,6 +23,7 @@ import (
 const MaxFileBytes int64 = 50_000_000
 
 type sessionRecord struct {
+	uid              string
 	start            int64
 	end              sql.NullInt64
 	protocol, target string
@@ -30,7 +31,7 @@ type sessionRecord struct {
 }
 
 func (s sessionRecord) insert(db *sql.DB, id int64) error {
-	_, err := db.Exec(`INSERT OR IGNORE INTO sessions (id, started_at, ended_at, protocol, target, window) VALUES (?, ?, ?, ?, ?, ?)`, id, s.start, s.end, s.protocol, s.target, s.window)
+	_, err := db.Exec(`INSERT OR IGNORE INTO sessions (id, session_uid, started_at, ended_at, protocol, target, window) VALUES (?, ?, ?, ?, ?, ?, ?)`, id, s.uid, s.start, s.end, s.protocol, s.target, s.window)
 	return err
 }
 
@@ -39,6 +40,14 @@ func (s sessionRecord) insert(db *sql.DB, id int64) error {
 var sessionIDs struct {
 	sync.Mutex
 	next int64
+}
+
+func newSessionUID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil { return "", err }
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
 func nextSessionID() (int64, error) {
@@ -214,7 +223,7 @@ func (r *Recorder) ensureSessionLocked(id int64) error {
 	if err == nil {
 		if _, ok := r.sessions[id]; !ok {
 			var s sessionRecord
-			if err := r.db.QueryRow("SELECT started_at, ended_at, protocol, target, window FROM sessions WHERE id = ?", id).Scan(&s.start, &s.end, &s.protocol, &s.target, &s.window); err != nil {
+			if err := r.db.QueryRow("SELECT started_at, session_uid, ended_at, protocol, target, window FROM sessions WHERE id = ?", id).Scan(&s.start, &s.uid, &s.end, &s.protocol, &s.target, &s.window); err != nil {
 				return err
 			}
 			r.sessions[id] = s
