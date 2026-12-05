@@ -1,8 +1,21 @@
 # S7 AI Studio
 
-为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.4.0` 基于 v1.3.4，提供多设备独立工作区、安全控制验证、实时/历史趋势和本地规则诊断；本次正式安装包为 Windows 10/11 x64 绿色版。
+为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.4.1` 正在进行 SQLite 统一改造与跨平台验收，尚未正式发布。
 
 当前入口为 `s7-ai`、`s7-cli` 和 `s7-sim`。Web、AI 工具集、OPC UA、PPI、S5 和其他平台安装包属于后续阶段；选择型号档案不代表实机认证。
+
+## v1.4.1（开发 / Release 验收中）
+
+本阶段按《工业调试工具系列 SQLite 统一数据库设计报告 v1.6》实施 S7 记录库改造。**数据库规范版本为 v1.6.0，桌面应用产品版本仍为 v1.4.1**；正式 Release 尚未发布。
+
+- **统一驱动与连接池：** 使用 `modernc.org/sqlite v1.60.1`，单写连接、有界只读池，启用 WAL、外键和 busy_timeout。
+- **可靠写入：** `Enqueue` 明确区分接收、队满和关闭；提供 accepted / committed / rejected / uncommitted 计数，支持有限 SQLITE_BUSY / SQLITE_LOCKED 重试，并准确核算容量不足时拆批后的已提交数量。
+- **数据模型迁移：** FTS5 使用 external-content 索引并重建历史索引；原始报文与热记录分离；`rtt_us` 使用 NULL 表示未测量、0 表示实测零微秒，旧库零值按原统计语义迁移为 NULL。
+- **安全归档：** 检查 WAL 的 busy / log / checkpointed 结果；检查点受阻时保留原库和 WAL；GZIP 归档执行 SHA-256 一致性校验，快照经完整性检查后发布。
+- **AI 诊断包：** 生成有大小上限的本地 `.ai.json`；默认隐藏设备地址和原始载荷，显式选择后才包含敏感证据。
+- **跨平台验收：** CI 覆盖 Windows、macOS、Linux；另有 Windows 7 兼容工具链构建检查。Windows 7 真机 GUI、SQLite 和通讯验证仍需现场验收。
+
+实施明细及 S7 专项差异见 [SQLite v1.6.0 实施记录](docs/sqlite-unified-v1.6.0-implementation.md)。本 PR 尚未合并，不应作为正式 Release 使用。
 
 ## v1.4.0
 
@@ -12,7 +25,7 @@
 - 实时趋势支持同类型、同单位最多 6 点叠加；历史趋势直接读取本地归档。
 - TCP/COTP/PDU 分阶段诊断、S7 报文解析和带证据的离线规则诊断。
 
-本次正式发布仅提供 Windows 10/11 x64 标准绿色包。真实 PLC 全系列实机认证及 Windows 7 兼容性尚未完成；Windows 7 用户继续使用 v1.3.1 兼容包。完整说明见 [v1.4.0 发布记录](docs/releases/v1.4.0.md)。
+v1.4.1 验收流程分别构建 Windows 10/11 x64 标准绿色包和 Windows 7 SP1 x64 兼容绿色包；Windows 7 真机兼容性仍需人工验证。Windows 7 兼容包使用专用补丁 Go SDK 构建，要求 Windows 7 SP1 及 Microsoft Universal CRT（KB2999226 或包含该运行库的更新），并建议安装系统安全更新。旧系统仍需现场实机验证。完整说明见 [v1.4.0 发布记录](docs/releases/v1.4.0.md)。
 
 ## v1.3.4
 
@@ -49,7 +62,7 @@
 本机构建（需要 Go 和 Windows x64 MinGW）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.4.0 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
+powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.4.1 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
 ```
 
 产物位于 `dist/windows-gui/`，包括绿色 ZIP、SHA-256 校验和与构建清单。
