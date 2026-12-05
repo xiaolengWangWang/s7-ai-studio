@@ -26,7 +26,7 @@
 - 实时趋势支持同类型、同单位最多 6 点叠加；历史趋势直接读取本地归档。
 - TCP/COTP/PDU 分阶段诊断、S7 报文解析和带证据的离线规则诊断。
 
-本次正式发布仅提供 Windows 10/11 x64 标准绿色包。真实 PLC 全系列实机认证及 Windows 7 兼容性尚未完成；Windows 7 用户继续使用 v1.3.1 兼容包。完整说明见 [v1.4.0 发布记录](docs/releases/v1.4.0.md)。
+v1.4.1 计划同时提供 Windows 10/11 x64 标准绿色包和 Windows 7 SP1 x64 兼容绿色包。Windows 7 兼容包使用专用补丁 Go SDK 构建，要求 Windows 7 SP1 及 Microsoft Universal CRT（KB2999226 或包含该运行库的更新），并建议安装系统安全更新。旧系统仍需现场实机验证。完整说明见 [v1.4.0 发布记录](docs/releases/v1.4.0.md)。
 
 ## v1.3.4
 

@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       test_run:
-        description: Successful test workflow run with windows-gui-package
+        description: Successful main-branch test workflow run with both Windows package artifacts
         required: true
         type: string
       release_id:
@@ -16,7 +16,11 @@ on:
         required: true
         type: string
       sha256:
-        description: Expected Windows ZIP SHA-256
+        description: Expected Windows 10/11 ZIP SHA-256
+        required: true
+        type: string
+      windows7_sha256:
+        description: Expected Windows 7 SP1 x64 ZIP SHA-256
         required: true
         type: string
 
@@ -37,6 +41,7 @@ jobs:
       TEST_RUN: ${{ inputs.test_run }}
       RELEASE_ID: ${{ inputs.release_id }}
       EXPECTED_SHA256: ${{ inputs.sha256 }}
+      WINDOWS7_SHA256: ${{ inputs.windows7_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,6 +54,7 @@ jobs:
           [[ "$TEST_RUN" =~ ^[0-9]+$ ]]
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$WINDOWS7_SHA256" =~ ^[0-9a-f]{64}$ ]]
           tag="v$VERSION"
           commit="$(git rev-list -n 1 "refs/tags/$tag")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN" |
@@ -56,54 +62,76 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" |
             jq -e --arg tag "$tag" '.tag_name == $tag and .draft == true and .prerelease == false'
           printf '%s' "$commit" > /tmp/tested-commit
-      - name: Download the tested Windows package
-        run: gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" --name windows-gui-package --dir dist/release-ci
-      - name: Verify commit, archive, and checksum
+      - name: Download the tested Windows packages
+        run: |
+          gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" --name windows-gui-package --dir dist/release-ci/windows
+          gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" --name windows7-gui-package --dir dist/release-ci/windows7
+      - name: Verify both archives, build manifests, and checksums
         shell: bash
         run: |
           python3 - <<'PY'
           import hashlib, json, os, pathlib, re, zipfile
-          root = pathlib.Path('dist/release-ci')
           version = os.environ['VERSION']
-          expected_sha = os.environ['EXPECTED_SHA256']
+          expected = {
+              'windows': os.environ['EXPECTED_SHA256'],
+              'windows7': os.environ['WINDOWS7_SHA256'],
+          }
           assert re.fullmatch(r'\d+\.\d+\.\d+', version)
-          assert re.fullmatch(r'[0-9a-f]{64}', expected_sha)
-          manifest = json.loads((root / 'build-manifest.json').read_text(encoding='utf-8-sig'))
-          assert manifest['commit'] == pathlib.Path('/tmp/tested-commit').read_text()
-          assert manifest['version'] == version and manifest['dirty'] is False
-          assert manifest['sha256'] == expected_sha
-          name = f'S7AIStudio-{version}-Windows-x64.zip'
-          assert manifest['zip'] == name
-          data = (root / name).read_bytes()
-          assert len(data) == manifest['bytes']
-          assert hashlib.sha256(data).hexdigest() == expected_sha
-          assert (root / 'SHA256SUMS.txt').read_text().strip() == f'{expected_sha}  {name}'
-          with zipfile.ZipFile(root / name) as archive:
-              prefix = f'S7AIStudio-{version}-Windows-x64/'
-              assert sorted(archive.namelist()) == sorted(prefix + x for x in ('S7AIStudio.exe', 'README.txt', 'VERSION.txt'))
-              exe = archive.read(prefix + 'S7AIStudio.exe')
-              assert exe.startswith(b'MZ')
-              assert hashlib.sha256(exe).hexdigest() == manifest['exeSha256']
-              assert archive.read(prefix + 'VERSION.txt').decode('utf-8-sig').strip() == version
-          pathlib.Path('/tmp/release-commit').write_text(manifest['commit'])
+          for digest in expected.values():
+              assert re.fullmatch(r'[0-9a-f]{64}', digest)
+
+          tested_commit = pathlib.Path('/tmp/tested-commit').read_text()
+          builds = [
+              ('windows', f'S7AIStudio-{version}-Windows-x64.zip', None),
+              ('windows7', f'S7AIStudio-{version}-Windows7-x64.zip', 'Windows 7 SP1 x64'),
+          ]
+          for folder, name, target in builds:
+              root = pathlib.Path('dist/release-ci') / folder
+              manifest = json.loads((root / 'build-manifest.json').read_text(encoding='utf-8-sig'))
+              assert manifest['commit'] == tested_commit
+              assert manifest['version'] == version and manifest['dirty'] is False
+              assert manifest['zip'] == name
+              if target:
+                  assert manifest['target'] == target
+                  assert manifest['goVersion'].startswith('go version go1.26.7')
+              data = (root / name).read_bytes()
+              assert len(data) == manifest['bytes']
+              assert hashlib.sha256(data).hexdigest() == expected[folder]
+              assert (root / 'SHA256SUMS.txt').read_text().strip() == f"{expected[folder]}  {name}"
+              with zipfile.ZipFile(root / name) as archive:
+                  prefix = name[:-4] + '/'
+                  assert sorted(archive.namelist()) == sorted(prefix + item for item in ('S7AIStudio.exe', 'README.txt', 'VERSION.txt'))
+                  exe = archive.read(prefix + 'S7AIStudio.exe')
+                  assert exe.startswith(b'MZ')
+                  assert hashlib.sha256(exe).hexdigest() == manifest['exeSha256']
+                  assert archive.read(prefix + 'VERSION.txt').decode('utf-8-sig').strip() == version
+                  if target:
+                      readme = archive.read(prefix + 'README.txt').decode('utf-8-sig')
+                      assert target in readme and 'KB2999226' in readme and 'KB2533623' in readme
           PY
-          test "$(git rev-list -n 1 "v$VERSION")" = "$(cat /tmp/release-commit)"
-      - name: Upload and verify GitHub asset
+          test "$(git rev-list -n 1 "v$VERSION")" = "$(cat /tmp/tested-commit)"
+      - name: Upload and verify both GitHub assets
         shell: bash
         run: |
           set -euo pipefail
-          name="S7AIStudio-$VERSION-Windows-x64.zip"
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > /tmp/draft.json
           jq -e --arg tag "v$VERSION" '.tag_name == $tag and .draft == true and .prerelease == false' /tmp/draft.json
-          if jq -e --arg name "$name" --arg digest "sha256:$EXPECTED_SHA256" '.assets | any(.name == $name and .digest == $digest and .state == "uploaded")' /tmp/draft.json >/dev/null; then
-            echo "Verified asset already uploaded"
-          else
-            jq -e --arg name "$name" '.assets | all(.name != $name)' /tmp/draft.json
-            url="$(jq -r '.upload_url | split("{")[0]' /tmp/draft.json)"
-            gh api --method POST "$url?name=$name" -H 'Content-Type: application/zip' --input "dist/release-ci/$name" >/dev/null
-          fi
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" |
-            jq -e --arg name "$name" --arg digest "sha256:$EXPECTED_SHA256" '.draft == true and ([.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | length == 1)'
+          upload_asset() {
+            local name="$1" digest="$2" file="$3"
+            if jq -e --arg name "$name" --arg digest "sha256:$digest" '.assets | any(.name == $name and .digest == $digest and .state == "uploaded")' /tmp/draft.json >/dev/null; then
+              echo "Verified asset already uploaded: $name"
+            else
+              jq -e --arg name "$name" '.assets | all(.name != $name)' /tmp/draft.json
+              local url
+              url="$(jq -r '.upload_url | split("{")[0]' /tmp/draft.json)"
+              gh api --method POST "$url?name=$name" -H 'Content-Type: application/zip' --input "$file" >/dev/null
+            fi
+          }
+          upload_asset "S7AIStudio-$VERSION-Windows-x64.zip" "$EXPECTED_SHA256" "dist/release-ci/windows/S7AIStudio-$VERSION-Windows-x64.zip"
+          upload_asset "S7AIStudio-$VERSION-Windows7-x64.zip" "$WINDOWS7_SHA256" "dist/release-ci/windows7/S7AIStudio-$VERSION-Windows7-x64.zip"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > /tmp/verified-assets.json
+          jq -e --arg name "S7AIStudio-$VERSION-Windows-x64.zip" --arg digest "sha256:$EXPECTED_SHA256" '.draft == true and ([.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | length == 1)' /tmp/verified-assets.json
+          jq -e --arg name "S7AIStudio-$VERSION-Windows7-x64.zip" --arg digest "sha256:$WINDOWS7_SHA256" '.draft == true and ([.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | length == 1)' /tmp/verified-assets.json
       - name: Publish verified release
         shell: bash
         run: |
@@ -111,18 +139,25 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > /tmp/verified-draft.json
           python3 - <<'PY'
           import json, os, pathlib, re
-          r = json.loads(pathlib.Path('/tmp/verified-draft.json').read_text())
-          v = os.environ['VERSION']
-          digest = os.environ['EXPECTED_SHA256']
-          name = f'S7AIStudio-{v}-Windows-x64.zip'
-          assert r['draft'] and not r['prerelease'] and r['tag_name'] == f'v{v}'
-          body = r.get('body') or ''
-          matches = re.findall(r'^\s*([0-9a-fA-F]{64})\s+\*?' + re.escape(name) + r'\s*$', body, re.M)
-          if matches:
-              assert [m.lower() for m in matches] == [digest]
-          else:
-              body += f'\n\n## SHA-256\n\n{digest}  {name}\n'
-          pathlib.Path('/tmp/publish.json').write_text(json.dumps({'body':body,'draft':False,'prerelease':False,'make_latest':'true'},ensure_ascii=False),encoding='utf-8')
+          release = json.loads(pathlib.Path('/tmp/verified-draft.json').read_text())
+          version = os.environ['VERSION']
+          assets = [
+              (f'S7AIStudio-{version}-Windows-x64.zip', os.environ['EXPECTED_SHA256']),
+              (f'S7AIStudio-{version}-Windows7-x64.zip', os.environ['WINDOWS7_SHA256']),
+          ]
+          assert release['draft'] and not release['prerelease'] and release['tag_name'] == f'v{version}'
+          body = release.get('body') or ''
+          if '## SHA-256' not in body:
+              body += '\n\n## SHA-256\n'
+          for name, digest in assets:
+              matches = re.findall(r'^\s*([0-9a-fA-F]{64})\s+\*?' + re.escape(name) + r'\s*$', body, re.M)
+              if matches:
+                  assert [item.lower() for item in matches] == [digest]
+              else:
+                  body += f'\n{digest}  {name}\n'
+          pathlib.Path('/tmp/publish.json').write_text(
+              json.dumps({'body': body, 'draft': False, 'prerelease': False, 'make_latest': 'true'}, ensure_ascii=False),
+              encoding='utf-8')
           PY
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --input /tmp/publish.json |
             jq -e --arg tag "v$VERSION" '.tag_name == $tag and .draft == false and .prerelease == false'
