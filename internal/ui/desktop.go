@@ -22,6 +22,11 @@ import (
 )
 
 type Desktop struct {
+	parent *Desktop
+	version string
+	childrenMu sync.Mutex
+	children map[*Desktop]struct{}
+	childrenClosed bool
 	writeAddress, writeCount *widget.Entry
 	writeKind *widget.Select
 	settingControlFields bool
@@ -82,10 +87,16 @@ type Desktop struct {
 }
 
 func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
+	return newDesktop(a,c,version,nil)
+}
+
+func newDesktop(a fyne.App, c *service.Controller, version string, parent *Desktop) *Desktop {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Desktop{app: a, controller: c, ctx: ctx, cancel: cancel, packetSelection: -1, selectedResultRow: -1}
+	d := &Desktop{app: a, controller: c, ctx: ctx, cancel: cancel, packetSelection: -1, selectedResultRow: -1, parent:parent, version:version, children:make(map[*Desktop]struct{})}
 	d.appearance = newAppearanceControls(a)
-	d.win = a.NewWindow("S7 AI Studio " + version)
+	title := "S7 AI Studio " + version
+	if parent != nil { title += " · 独立设备" }
+	d.win = a.NewWindow(title)
 	d.win.SetIcon(icon.Application())
 	d.heading = widget.NewLabelWithStyle("S7 AI Studio  "+version+" · 正式版", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	d.status = widget.NewLabelWithStyle("未连接", fyne.TextAlignTrailing, fyne.TextStyle{Bold: true})
@@ -123,7 +134,7 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.win.SetMainMenu(d.menu.main)
 	w, h := platform.WorkArea()
 	d.win.Resize(platform.FitSize(fyne.NewSize(1180, 820), w, h, d.win.Canvas().Scale()))
-	d.loadInputs()
+	if parent == nil { d.loadInputs() }
 	d.refresh(c.Snapshot())
 	d.win.SetCloseIntercept(func() {
 		d.cancel()
@@ -131,7 +142,15 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 			if e := d.Shutdown(); e != nil {
 				log.Printf("保存记录/退出失败: %v", e)
 			}
-			fyne.Do(func() { d.win.SetCloseIntercept(nil); d.win.Close(); a.Quit() })
+			fyne.Do(func() {
+				d.win.SetCloseIntercept(nil)
+				d.win.Close()
+				if d.parent == nil {
+					a.Quit()
+				} else {
+					d.parent.removeDeviceWorkspace(d)
+				}
+			})
 		}()
 	})
 	return d
@@ -183,7 +202,7 @@ func (d *Desktop) Shutdown() error {
 		d.stopped = true
 		d.cancel()
 		d.workerMu.Unlock()
-		d.shutdownErr = d.controller.Close()
+		d.shutdownErr = errors.Join(d.closeDeviceWorkspaces(), d.controller.Close())
 		d.workers.Wait()
 		d.refreshWorkers.Wait()
 	})
