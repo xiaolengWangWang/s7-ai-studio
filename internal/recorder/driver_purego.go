@@ -1,5 +1,3 @@
-//go:build !cgo
-
 package recorder
 
 import (
@@ -9,20 +7,24 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// 没有 cgo 时（Linux Web 版静态编译、交叉编译）用纯 Go 的 modernc.org/sqlite，库文件格式与桌面版相同。
+// All platforms use the same pure-Go SQLite implementation. This removes
+// CGO build-tag divergence and keeps database behavior identical on Windows,
+// macOS, Linux, ARM64 and cross-compiled targets.
 const driverName = "sqlite"
 
-// writeDSN 是读写连接：外键、WAL（多个进程可以同时写）、忙时最多等 5 秒。
+// writeDSN configures every pooled connection through the driver's DSN pragma
+// mechanism. Never interpolate caller-controlled values into this string.
 func writeDSN(path string) string {
-	return fileURI(path) + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
+	return fileURI(path) + "?_pragma=foreign_keys(ON)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)"
 }
 
-// readDSN 是只读连接，查询历史文件时不影响正在写的连接。
+// readDSN opens a strictly read-only connection and applies query_only to each
+// connection created by database/sql, not merely the first pooled connection.
 func readDSN(path string) string {
-	return fileURI(path) + "?mode=ro&_pragma=busy_timeout(5000)"
+	return fileURI(path) + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(ON)&_pragma=temp_store(MEMORY)"
 }
 
-// isFull 表示文件已到 max_page_count 上限，需要换下一个文件。
+// isFull reports SQLite's database/page limit error.
 func isFull(err error) bool {
 	var e *sqlite.Error
 	return errors.As(err, &e) && e.Code()&0xff == sqlite3.SQLITE_FULL

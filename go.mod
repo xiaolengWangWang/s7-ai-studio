@@ -5,7 +5,6 @@ go 1.26.0
 require (
 	fyne.io/fyne/v2 v2.8.1
 	github.com/go-text/typesetting v0.3.4
-	github.com/mattn/go-sqlite3 v1.14.52
 	go.bug.st/serial v1.6.4
 	golang.org/x/sys v0.48.0
 	modernc.org/sqlite v1.60.1

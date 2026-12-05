@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Run the same storage contract under cgo and !cgo.
+// Verify the unified pure-Go driver contract on every platform.
 func TestDriverConnectionContract(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "contract.sqlite3")
 	db, err := sql.Open(driverName, writeDSN(path))

@@ -31,12 +31,7 @@ jobs:
         # 软件渲染也需要中文字体，避免缺字时反复查找字体拖慢 race 测试。
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev fonts-noto-cjk
       - run: go vet -tags ci ./...
-      - name: 验证 CGO SQLite 驱动契约
-        if: runner.os == 'Linux'
-        env:
-          CGO_ENABLED: '1'
-        run: go test -count=1 ./internal/recorder
-      - name: 测试纯 Go 通讯和 SQLite 驱动
+      - name: 验证纯 Go SQLite 与通讯驱动（无 CGO）
         if: runner.os == 'Linux'
         env:
           CGO_ENABLED: '0'
