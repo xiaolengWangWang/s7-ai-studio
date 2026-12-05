@@ -204,6 +204,16 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 			d.updateControls()
 		}
 	}
+	d.table.onDoubleClick = func(visibleRow int) {
+		index, ok := resultIndexForVisibleRow(visibleRow, d.visibleResultRows, len(d.snapshot.Results))
+		if !ok {
+			return
+		}
+		d.selectedResultRow = index
+		d.selectedResultAddress = d.snapshot.Results[index].Address
+		d.updateControls()
+		d.showPointControlDialog()
+	}
 	d.table.OnUnselected = func(widget.TableCellID) {
 		d.table.clearSelectedRow()
 		d.selectedResultRow = -1
