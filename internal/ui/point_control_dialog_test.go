@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/widget"
 	"s7-ai-studio/internal/device"
 	"s7-ai-studio/internal/service"
