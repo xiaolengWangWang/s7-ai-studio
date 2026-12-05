@@ -35,7 +35,7 @@ func TestWorkspaceMenusAndCommonOperations(t *testing.T) {
 	if menu == nil || len(d.tabs.Items) != 3 {
 		t.Fatal("missing menu or extra low-frequency tabs")
 	}
-	for _, label := range []string{"智能诊断（本地规则）…", "高级连接配置…", "导入连接配置…", "导出连接配置…", "检查配置", "查询设备连接数", "历史报文…", "软件更新…", "使用手册", "深色", "清除点表"} {
+	for _, label := range []string{"智能诊断（本地规则）…", "高级连接配置…", "导入连接配置…", "导出连接配置…", "检查配置", "查询设备连接数", "历史报文…", "软件更新…", "使用手册", "深海夜色", "清除点表"} {
 		if findMenuItem(menu, label) == nil {
 			t.Errorf("missing menu item %s", label)
 		}
