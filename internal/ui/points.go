@@ -162,9 +162,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.pollingTiming = widget.NewLabel("")
 	d.pollingTiming.Wrapping = fyne.TextWrapWord
 	fields := container.NewBorder(nil, nil, widget.NewLabel("地址"), container.NewHBox(widget.NewLabel("类型"), d.kind, widget.NewLabel("数量"), container.NewGridWrap(fyne.NewSize(64, 34), d.count)), d.addresses)
-	actions := container.NewBorder(nil, nil, container.NewHBox(d.readBtn, d.pollBtn, d.stopPollBtn, widget.NewLabel("间隔（ms）"), container.NewGridWrap(fyne.NewSize(90, 36), d.interval)), container.NewHBox(d.importBtn, d.clearTableBtn, d.copyResultBtn))
-	hint := widget.NewLabel("viSCADA 物模型导出（.xlsx）或 CSV：按“属性标识/地址”列读取，“模拟值/期望值”列用于核对。多个地址跨 PDU 读取时不是同一时刻的原子快照。")
-	hint.Truncation = fyne.TextTruncateEllipsis
+	actions := container.NewBorder(nil, nil, container.NewHBox(d.readBtn, d.pollBtn, d.stopPollBtn, widget.NewLabel("间隔（ms）"), container.NewGridWrap(fyne.NewSize(90, 36), d.interval)), container.NewHBox(d.importBtn, d.copyResultBtn))
 	d.table = widget.NewTable(func() (int, int) { return len(d.rows), len(resultHeads) }, func() fyne.CanvasObject {
 		l := widget.NewLabel("")
 		l.Truncation = fyne.TextTruncateEllipsis
@@ -198,7 +196,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 			dialog.ShowInformation("点位结果", strings.Join(lines, "\n"), d.win)
 		}
 	}
-	d.emptyHint = widget.NewLabelWithStyle("暂无点位数据\n连接 PLC 后读取，或先启动本机演示。", fyne.TextAlignCenter, fyne.TextStyle{})
+	d.emptyHint = widget.NewLabelWithStyle("暂无点位数据\n连接 PLC 后读取，或从“工具”菜单启动本机演示。", fyne.TextAlignCenter, fyne.TextStyle{})
 	d.allowWrite = widget.NewCheck("允许写入（操作前仍需确认）", func(bool) { d.updateControls() })
 	d.writeValue = entry("123", "一个值或逗号分隔数组")
 	d.writeBtn = widget.NewButtonWithIcon("确认写入…", theme.UploadIcon(), d.confirmWrite)
@@ -209,8 +207,8 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	writeLine := container.NewBorder(nil, nil, container.NewHBox(d.allowWrite, widget.NewLabel("写入值")), d.writeBtn, d.writeValue)
 	status := container.NewVScroll(d.writeStatus)
 	status.SetMinSize(fyne.NewSize(0, 64))
-	bottom := container.NewVBox(widget.NewSeparator(), sectionTitle("03  写入控制 · 二次确认"), writeLine, status)
-	top := container.NewVBox(sectionTitle("02  点位读取"), fields, actions, d.pollingTiming, d.tableInfo, hint, widget.NewSeparator(), d.resultSummary)
+	bottom := container.NewVBox(widget.NewSeparator(), sectionTitle("写入控制 · 二次确认"), writeLine, status)
+	top := container.NewVBox(fields, actions, d.pollingTiming, d.tableInfo, d.resultSummary)
 	return container.NewBorder(top, bottom, nil, nil, container.NewStack(d.table, container.NewCenter(d.emptyHint)))
 }
 

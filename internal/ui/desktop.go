@@ -22,6 +22,9 @@ import (
 )
 
 type Desktop struct {
+	menu *workspaceMenu
+	showAdvanced func()
+	configCheckBtn *widget.Button
 	appearance *appearanceControls
 	resultSummary *widget.Label
 	operationMode *widget.Label
@@ -93,9 +96,8 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.openRecordBtn = widget.NewButtonWithIcon("打开记录目录", theme.FolderOpenIcon(), d.openRecords)
 	d.operationMode = widget.NewLabel("只读模式")
 	d.operationMode.Importance = widget.SuccessImportance
-	header := container.NewBorder(nil, nil, d.heading, container.NewHBox(widget.NewLabel("主题"), d.appearance.selector), nil)
-	stateBar := container.NewBorder(nil, nil, d.operationMode, d.activity, d.status)
-	top := container.NewVBox(header, stateBar, widget.NewSeparator(), d.connectionPanel(), d.connectionError)
+	header := container.NewBorder(nil, nil, d.heading, container.NewHBox(d.operationMode, d.activity), d.status)
+	top := container.NewVBox(header, widget.NewSeparator(), d.connectionPanel(), d.connectionError)
 	d.updates = newUpdateView(d, version)
 	d.logs = newLogView(d)
 	d.packetTab = container.NewTabItemWithIcon("报文", theme.StorageIcon(), d.packetPanel())
@@ -103,13 +105,12 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.tabs = container.NewAppTabs(
 		container.NewTabItemWithIcon("点位与读写", theme.ListIcon(), d.pointsPanel()),
 		d.packetTab,
-		d.logTab,
-		container.NewTabItemWithIcon("历史报文", theme.FolderOpenIcon(), d.historyPanel()),
-		container.NewTabItemWithIcon("帮助", theme.HelpIcon(), helpPanel()),
-		container.NewTabItemWithIcon("更新", theme.ViewRefreshIcon(), d.updates.panel()))
+		d.logTab)
+	d.menu = newWorkspaceMenu(d)
 	body := container.NewVScroll(container.NewBorder(top, nil, nil, nil, d.tabs))
-	footer := container.NewBorder(widget.NewSeparator(), nil, nil, d.openRecordBtn, d.recordStatus)
+	footer := container.NewBorder(widget.NewSeparator(), nil, nil, nil, d.recordStatus)
 	d.win.SetContent(container.NewPadded(container.NewBorder(nil, footer, nil, nil, body)))
+	d.win.SetMainMenu(d.menu.main)
 	w, h := platform.WorkArea()
 	d.win.Resize(platform.FitSize(fyne.NewSize(1180, 820), w, h, d.win.Canvas().Scale()))
 	d.loadInputs()
@@ -261,6 +262,9 @@ func (d *Desktop) updateControls() {
 	enable(d.copyResultBtn, len(d.rows) > 0)
 	enable(d.copyPacketBtn, d.wire.Text != "")
 	d.updates.refresh()
+	if d.menu != nil {
+		d.menu.refresh(d)
+	}
 	visible(d.activity, !idle || s.State == "connecting")
 	if d.activity.Visible() {
 		d.activity.Start()

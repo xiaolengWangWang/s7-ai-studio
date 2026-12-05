@@ -35,11 +35,10 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.family = widget.NewSelect([]string{"s7-300", "s7-1200", "s7-1200-g2", "s7-1500", "s7-200", "s7-200-cn", "s7-200-smart", "s7-200-smart-g2", "s7-400", "et-200sp", "et-200pro", "et-200s", "et-200x", "software-controller", "open-controller", "drive-controller", "winac", "siplus", "logo", "generic-s7-tcp"}, nil)
 	d.family.SetSelected("s7-300")
 	d.target = entry("", "PLC 地址 host:port，例如 192.168.0.10:102")
-	var advanced *widget.Accordion
 	readConfig := func() (service.Config, bool) {
 		p, _ := profile.Lookup(d.family.Selected)
 		if p.NeedsTSAP && strings.TrimSpace(d.remoteTSAP.Text) == "" {
-			advanced.Open(0)
+			d.showAdvanced()
 			d.win.Canvas().Focus(d.remoteTSAP)
 			return service.Config{}, false
 		}
@@ -81,11 +80,17 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.timeout = entry("2000", "毫秒")
 	d.vdb = entry("0", "0 = 未映射")
 	d.voffset = entry("0", "字节偏移")
-	form := widget.NewForm(widget.NewFormItem("Rack / Slot", container.NewGridWithColumns(2, d.rack, d.slot)), widget.NewFormItem("Local / Remote TSAP", container.NewGridWithColumns(2, d.localTSAP, d.remoteTSAP)), widget.NewFormItem("超时（ms）", d.timeout), widget.NewFormItem("V 映射 DB / 偏移", container.NewGridWithColumns(2, d.vdb, d.voffset)))
+	form := widget.NewForm(widget.NewFormItem("Local / Remote TSAP", container.NewGridWithColumns(2, d.localTSAP, d.remoteTSAP)), widget.NewFormItem("超时（ms）", d.timeout), widget.NewFormItem("V 映射 DB / 偏移", container.NewGridWithColumns(2, d.vdb, d.voffset)))
 	tsapHint := widget.NewLabel("")
 	tsapHint.Wrapping = fyne.TextWrapWord
 	tsapHint.Hide()
-	advanced = widget.NewAccordion(widget.NewAccordionItem("高级连接配置", container.NewVBox(tsapHint, form)))
+	advancedContent := container.NewVScroll(container.NewVBox(tsapHint, form,
+		widget.NewLabel("参数用于下一次连接，不会自动重连或写入 PLC。")))
+	d.showAdvanced = func() {
+		popup := dialog.NewCustom("高级连接配置", "完成", advancedContent, d.win)
+		popup.Resize(settingsDialogSize(d.win.Canvas().Size(), 640, 420))
+		popup.Show()
+	}
 	d.family.OnChanged = func(family string) {
 		p, _ := profile.Lookup(family)
 		d.localTSAP.SetPlaceHolder("默认 0x0100")
@@ -103,10 +108,9 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 			if family == "s7-200" || family == "s7-200-cn" {
 				tsapHint.SetText(tsapHint.Text + " 如果现场是 S7-200 SMART，请选择 s7-200-smart。")
 			}
-			advanced.Open(0)
 		}
 	}
-	check := widget.NewButton("检查配置", func() {
+	d.configCheckBtn = widget.NewButton("检查配置", func() {
 		cfg, ok := readConfig()
 		if !ok {
 			return
@@ -149,9 +153,10 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.connectionDetails = widget.NewLabel("")
 	d.connectionDetails.Wrapping = fyne.TextWrapWord
 	d.connectionDetails.Selectable = true
-	diagnosticActions := container.NewHBox(check, d.diagnosticsBtn, d.demoBtn, d.stopDemoBtn)
-	details := container.NewBorder(nil, nil, nil, diagnosticActions, d.connectionDetails)
-	return container.NewVBox(sectionTitle("01  设备连接"), line, details, advanced)
+	rackSlot := container.NewHBox(widget.NewLabel("Rack"), container.NewGridWrap(fyne.NewSize(64, 34), d.rack),
+		widget.NewLabel("Slot"), container.NewGridWrap(fyne.NewSize(64, 34), d.slot))
+	details := container.NewBorder(nil, nil, rackSlot, nil, d.connectionDetails)
+	return container.NewVBox(sectionTitle("设备连接"), line, details)
 }
 
 func (d *Desktop) pointAddressPreview(cfg service.Config) string {
