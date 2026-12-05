@@ -174,7 +174,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.resultQuality = widget.NewSelect([]string{"全部","GOOD","BAD","UNKNOWN","收藏"},nil)
 	d.resultQuality.SetSelected("全部")
 	d.resultFilterInfo = widget.NewLabel("")
-	d.table = widget.NewTable(func() (int, int) { return len(d.visibleResultRows), len(resultHeads) }, func() fyne.CanvasObject {
+	d.table = newResultTable(func() (int, int) { return len(d.visibleResultRows), len(resultHeads) }, func() fyne.CanvasObject {
 		l := widget.NewLabel("")
 		l.Truncation = fyne.TextTruncateEllipsis
 		return l
@@ -200,12 +200,14 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 		if id.Row >= 0 && id.Row < len(d.visibleResultRows) {
 			i:=d.visibleResultRows[id.Row]
 			if i>=len(d.snapshot.Results){return}
+			d.table.selectRow(id.Row)
 			d.selectedResultRow = i
 			d.selectedResultAddress = d.snapshot.Results[i].Address
 			d.updateControls()
 		}
 	}
 	d.table.OnUnselected = func(widget.TableCellID) {
+		d.table.clearSelectedRow()
 		d.selectedResultRow = -1
 		d.selectedResultAddress = device.Address{}
 		d.updateControls()

@@ -84,7 +84,7 @@ type Desktop struct {
 	meta                                                                                                     map[string]pointtable.Point
 	allowWrite                                                                                               *widget.Check
 	confirmation                                                                                             *dialog.ConfirmDialog
-	table                                                                                                    *widget.Table
+	table                                                                                                    *resultTable
 	rows                                                                                                     [][]string
 	packets                                                                                                  *widget.List
 	packetSelection                                                                                          int
