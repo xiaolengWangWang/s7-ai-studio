@@ -302,6 +302,16 @@ func (r *Recorder) rotateLocked() error {
 	return closeErr
 }
 
+func retryBusy(write func() error) error {
+	var err error
+	for attempt := 0; attempt < 4; attempt++ {
+		err = write()
+		if !isBusy(err) { return err }
+		time.Sleep(time.Duration(25<<attempt) * time.Millisecond)
+	}
+	return err
+}
+
 func (r *Recorder) writeLocked(write func() error) error {
 	if archiveInProgress(r.path) {
 		if err := r.rotateLocked(); err != nil { return err }
@@ -313,7 +323,7 @@ func (r *Recorder) writeLocked(write func() error) error {
 			return err
 		}
 	}
-	err := write()
+	err := retryBusy(write)
 	if !isFull(err) {
 		return err
 	}
@@ -321,7 +331,7 @@ func (r *Recorder) writeLocked(write func() error) error {
 		return err
 	}
 	// One retry only: a single row larger than an empty file cannot be stored.
-	return write()
+	return retryBusy(write)
 }
 
 func (r *Recorder) ensureSessionLocked(id int64) error {

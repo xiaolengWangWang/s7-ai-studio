@@ -128,15 +128,15 @@ func TestFTSMigrationRebuildsLegacyEventsAndMaintainsIndex(t *testing.T) {
 		INSERT INTO sessions(id,session_uid,started_at,protocol,target,window)
 		VALUES(1,'legacy-fts-session',1,'MODBUS_TCP','legacy-target',1);
 		INSERT INTO events(session_id,time,kind,detail)
-		VALUES(1,1000,'READ_FAIL','历史日志迁移关键字');
+		VALUES(1,1000,'READ_FAIL','legacyftstoken 历史日志legacyftstoken');
 	`); err != nil { t.Fatal(err) }
 	if err := db.Close(); err != nil { t.Fatal(err) }
 
 	r, err := Open(path)
 	if err != nil { t.Fatal(err) }
 	defer r.Close()
-	found, err := r.SearchEventsFTS(context.Background(), 1, "迁移关键字", 10)
-	if err != nil || len(found) != 1 || found[0].Detail != "历史日志迁移关键字" {
+	found, err := r.SearchEventsFTS(context.Background(), 1, "legacyftstoken", 10)
+	if err != nil || len(found) != 1 || found[0].Detail != "legacyftstoken 历史日志legacyftstoken" {
 		var eventsCount, ftsCount int
 		_ = r.db.QueryRow("SELECT COUNT(*) FROM events").Scan(&eventsCount)
 		_ = r.db.QueryRow("SELECT COUNT(*) FROM events_fts").Scan(&ftsCount)
@@ -144,18 +144,18 @@ func TestFTSMigrationRebuildsLegacyEventsAndMaintainsIndex(t *testing.T) {
 		_ = r.db.QueryRow("SELECT sql FROM sqlite_master WHERE name='events_fts'").Scan(&ftsDDL)
 		t.Fatalf("legacy events were not rebuilt into FTS: found=%+v err=%v events=%d fts=%d ddl=%s", found, err, eventsCount, ftsCount, ftsDDL)
 	}
-	if err := r.Log(1, Event{Time: time.UnixMilli(2000), Kind: EventReadFail, Detail: "新增触发器检索关键字"}); err != nil { t.Fatal(err) }
-	found, err = r.SearchEventsFTS(context.Background(), 1, "触发器检索", 10)
+	if err := r.Log(1, Event{Time: time.UnixMilli(2000), Kind: EventReadFail, Detail: "triggerftstoken 新增triggerftstoken关键字"}); err != nil { t.Fatal(err) }
+	found, err = r.SearchEventsFTS(context.Background(), 1, "triggerftstoken", 10)
 	if err != nil || len(found) != 1 { t.Fatalf("FTS insert trigger failed: %+v %v", found, err) }
 	if err := r.Prune(time.UnixMilli(10_000)); err != nil { t.Fatal(err) }
-	found, err = r.SearchEventsFTS(context.Background(), 1, "触发器检索", 10)
+	found, err = r.SearchEventsFTS(context.Background(), 1, "triggerftstoken", 10)
 	if err != nil || len(found) != 0 { t.Fatalf("FTS delete trigger left stale rows: %+v %v", found, err) }
 }
 
 func TestMigrationMakesLegacyRTTNullable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy-rtt.sqlite3")
 	db := migrationDatabase(t, path)
-	legacySchema := strings.Replace(schema, "rtt_us INTEGER CHECK (rtt_us >= 0)", "rtt_us INTEGER NOT NULL", 1)
+	legacySchema := strings.Replace(schema, "rtt_us     INTEGER CHECK (rtt_us >= 0)", "rtt_us     INTEGER NOT NULL", 1)
 	if _, err := db.Exec(legacySchema); err != nil { t.Fatal(err) }
 	if _, err := db.Exec(`
 		INSERT INTO sessions(id,session_uid,started_at,protocol,target,window) VALUES(1,'legacy-rtt-session',1,'MODBUS_TCP','legacy-target',1);
