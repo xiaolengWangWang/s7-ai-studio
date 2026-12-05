@@ -22,6 +22,22 @@ import (
 )
 
 type Desktop struct {
+	writeAddress, writeCount *widget.Entry
+	writeKind *widget.Select
+	settingControlFields bool
+	selectedResultRow int
+	selectedResultAddress device.Address
+	controlPoint *service.Point
+	controlGeneration uint64
+	controlTarget *widget.Label
+	resultDetailBtn, useSelectedBtn, useReadBtn, boolTrueBtn, boolFalseBtn *widget.Button
+	writeStatusScroll *container.Scroll
+	menu *workspaceMenu
+	showAdvanced func()
+	configCheckBtn *widget.Button
+	appearance *appearanceControls
+	resultSummary *widget.Label
+	operationMode *widget.Label
 	app                                                                                                      fyne.App
 	win                                                                                                      fyne.Window
 	controller                                                                                               *service.Controller
@@ -67,7 +83,8 @@ type Desktop struct {
 
 func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Desktop{app: a, controller: c, ctx: ctx, cancel: cancel, packetSelection: -1}
+	d := &Desktop{app: a, controller: c, ctx: ctx, cancel: cancel, packetSelection: -1, selectedResultRow: -1}
+	d.appearance = newAppearanceControls(a)
 	d.win = a.NewWindow("S7 AI Studio " + version)
 	d.win.SetIcon(icon.Application())
 	d.heading = widget.NewLabelWithStyle("S7 AI Studio  "+version+" · 正式版", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
@@ -87,7 +104,9 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.recordStatus.Truncation = fyne.TextTruncateEllipsis
 	d.recordStatus.Selectable = true
 	d.openRecordBtn = widget.NewButtonWithIcon("打开记录目录", theme.FolderOpenIcon(), d.openRecords)
-	header := container.NewBorder(nil, nil, d.heading, d.activity, d.status)
+	d.operationMode = widget.NewLabel("只读模式")
+	d.operationMode.Importance = widget.SuccessImportance
+	header := container.NewBorder(nil, nil, d.operationMode, d.activity, d.status)
 	top := container.NewVBox(header, widget.NewSeparator(), d.connectionPanel(), d.connectionError)
 	d.updates = newUpdateView(d, version)
 	d.logs = newLogView(d)
@@ -96,13 +115,12 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.tabs = container.NewAppTabs(
 		container.NewTabItemWithIcon("点位与读写", theme.ListIcon(), d.pointsPanel()),
 		d.packetTab,
-		d.logTab,
-		container.NewTabItemWithIcon("历史报文", theme.FolderOpenIcon(), d.historyPanel()),
-		container.NewTabItemWithIcon("帮助", theme.HelpIcon(), helpPanel()),
-		container.NewTabItemWithIcon("更新", theme.ViewRefreshIcon(), d.updates.panel()))
+		d.logTab)
+	d.menu = newWorkspaceMenu(d)
 	body := container.NewVScroll(container.NewBorder(top, nil, nil, nil, d.tabs))
-	footer := container.NewBorder(widget.NewSeparator(), nil, nil, d.openRecordBtn, d.recordStatus)
+	footer := container.NewBorder(widget.NewSeparator(), nil, nil, nil, d.recordStatus)
 	d.win.SetContent(container.NewPadded(container.NewBorder(nil, footer, nil, nil, body)))
+	d.win.SetMainMenu(d.menu.main)
 	w, h := platform.WorkArea()
 	d.win.Resize(platform.FitSize(fyne.NewSize(1180, 820), w, h, d.win.Canvas().Scale()))
 	d.loadInputs()
@@ -243,12 +261,20 @@ func (d *Desktop) updateControls() {
 	visible(d.pollBtn, !s.Polling)
 	enable(d.pollBtn, ready && idle && !s.Polling)
 	visible(d.stopPollBtn, s.Polling)
-	enable(d.writeBtn, ready && idle && d.allowWrite.Checked)
+	d.refreshControlActions(ready, idle)
+	if d.allowWrite.Checked {
+		setText(d.operationMode, "写入已启用 · 仍需确认", widget.WarningImportance)
+	} else {
+		setText(d.operationMode, "只读模式", widget.SuccessImportance)
+	}
 	enable(d.importBtn, idle)
 	enable(d.clearTableBtn, idle && d.pointTable != nil)
 	enable(d.copyResultBtn, len(d.rows) > 0)
 	enable(d.copyPacketBtn, d.wire.Text != "")
 	d.updates.refresh()
+	if d.menu != nil {
+		d.menu.refresh(d)
+	}
 	visible(d.activity, !idle || s.State == "connecting")
 	if d.activity.Visible() {
 		d.activity.Start()
@@ -276,6 +302,13 @@ func (d *Desktop) refresh(s service.Snapshot) {
 	d.revision = s.Revision
 	if d.generation != s.Generation {
 		d.generation = s.Generation
+		d.controlPoint = nil
+		d.controlGeneration = 0
+		d.setControlFields("", "DINT", 1)
+		d.selectedResultRow = -1
+		d.selectedResultAddress = device.Address{}
+		d.table.UnselectAll()
+		d.writeValue.SetText("")
 		d.allowWrite.SetChecked(false)
 		if s.DemoTarget != "" && s.Target == s.DemoTarget {
 			d.target.SetText(s.Target)
@@ -305,14 +338,20 @@ func (d *Desktop) refresh(s service.Snapshot) {
 	d.refreshConnectionDetails(s)
 	rows, verdicts := d.resultRows(s.Results)
 	d.rows = rows
+	if d.selectedResultRow >= len(s.Results) || (d.selectedResultRow >= 0 && s.Results[d.selectedResultRow].Address != d.selectedResultAddress) {
+		d.selectedResultRow = -1
+		d.selectedResultAddress = device.Address{}
+		d.table.UnselectAll()
+	}
 	d.table.Refresh()
+	setText(d.resultSummary, resultQualitySummary(s.Results), resultQualityImportance(s.Results))
 	info, infoImportance := d.tableSummary(verdicts)
 	setText(d.tableInfo, info, infoImportance)
 	visible(d.tableInfo, info != "")
 	setText(d.pollingTiming, pollingTimingText(s), widget.MediumImportance)
 	visible(d.pollingTiming, s.Polling || s.PollingTiming.Samples > 0)
 	visible(d.emptyHint, len(d.rows) == 0)
-	writeText, importance := "写入默认关闭。勾选“允许写入”后，仍须在确认框核对目标、地址、类型与值。", widget.MediumImportance
+	writeText, importance := "写入前请核对地址与目标值。", widget.MediumImportance
 	if r := s.WriteResult; r != nil {
 		writeText, importance = "写入 "+r.State+" · 读回"+s.Readback, writeImportance(r.State, s.Readback)
 		if r.Error != "" {

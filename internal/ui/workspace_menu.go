@@ -1,0 +1,82 @@
+package ui
+
+import (
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/widget"
+)
+
+// Less frequent operations live in menus, while reading, polling, import and
+// connection controls remain immediately available in the workspace.
+type workspaceMenu struct {
+	main *fyne.MainMenu
+	buttons map[*fyne.MenuItem]*widget.Button
+	themes map[*fyne.MenuItem]string
+}
+
+func settingsDialogSize(parent fyne.Size, width, height float32) fyne.Size {
+	return fyne.NewSize(min(width, max(1, parent.Width*0.9)), min(height, max(1, parent.Height*0.9)))
+}
+
+func newWorkspaceMenu(d *Desktop) *workspaceMenu {
+	m := &workspaceMenu{buttons: make(map[*fyne.MenuItem]*widget.Button), themes: make(map[*fyne.MenuItem]string)}
+	action := func(label string, b *widget.Button) *fyne.MenuItem {
+		item := fyne.NewMenuItem(label, func() {
+			if !b.Disabled() && b.Visible() && b.OnTapped != nil {
+				b.OnTapped()
+			}
+		})
+		m.buttons[item] = b
+		return item
+	}
+	openPanel := func(title string, panel fyne.CanvasObject) {
+		popup := dialog.NewCustom(title, "关闭", panel, d.win)
+		popup.Resize(settingsDialogSize(d.win.Canvas().Size(), 1000, 650))
+		popup.Show()
+	}
+	history := d.historyPanel()
+	updates := d.updates.panel()
+	var themes []*fyne.MenuItem
+	for _, mode := range []string{appearanceSystem, appearanceLight, appearanceDark} {
+		item := fyne.NewMenuItem(mode, func() {
+			d.appearance.selector.SetSelected(mode)
+			m.refresh(d)
+		})
+		m.themes[item] = mode
+		themes = append(themes, item)
+	}
+	appearance := fyne.NewMenuItem("界面主题", nil)
+	appearance.ChildMenu = fyne.NewMenu("界面主题", themes...)
+	m.main = fyne.NewMainMenu(
+		fyne.NewMenu("文件", action("导入点表…", d.importBtn), action("复制结果", d.copyResultBtn),
+			action("清除点表", d.clearTableBtn), fyne.NewMenuItemSeparator(), action("打开记录目录", d.openRecordBtn)),
+		fyne.NewMenu("连接", fyne.NewMenuItem("高级连接配置…", func() { d.showAdvanced() }),
+			action("检查配置", d.configCheckBtn), action("查询设备连接数", d.diagnosticsBtn)),
+		fyne.NewMenu("视图", appearance, fyne.NewMenuItem("历史报文…", func() { openPanel("历史报文", history) })),
+		fyne.NewMenu("工具", action("启动本机演示", d.demoBtn), action("停止演示", d.stopDemoBtn)),
+		fyne.NewMenu("帮助", fyne.NewMenuItem("使用手册", func() { openPanel("S7 AI Studio 帮助手册", helpPanel()) }),
+			fyne.NewMenuItem("软件更新…", func() { openPanel("软件更新", updates) })),
+	)
+	return m
+}
+
+func (m *workspaceMenu) refresh(d *Desktop) {
+	changed := false
+	for item, b := range m.buttons {
+		disabled := b.Disabled() || !b.Visible()
+		if item.Disabled != disabled {
+			item.Disabled = disabled
+			changed = true
+		}
+	}
+	for item, mode := range m.themes {
+		checked := d.appearance.selector.Selected == mode
+		if item.Checked != checked {
+			item.Checked = checked
+			changed = true
+		}
+	}
+	if changed && m.main != nil {
+		m.main.Refresh()
+	}
+}

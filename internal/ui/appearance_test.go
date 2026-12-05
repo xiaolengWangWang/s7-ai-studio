@@ -1,0 +1,116 @@
+package ui
+
+import (
+	"image/color"
+	"math"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/theme"
+	"s7-ai-studio/internal/device"
+)
+
+func TestAppearancePreservesPlatformThemeAndPreference(t *testing.T) {
+	d, _ := desktop(t, "")
+	for _, mode := range []string{appearanceLight, appearanceDark, appearanceSystem} {
+		d.appearance.selector.SetSelected(mode)
+		th, ok := d.app.Settings().Theme().(studioTheme)
+		if !ok || th.mode != mode || th.Theme == nil || d.app.Preferences().String(appearanceKey) != mode {
+			t.Fatalf("theme not applied: %s", mode)
+		}
+		if th.Font(fyne.TextStyle{}).Name() != th.Theme.Font(fyne.TextStyle{}).Name() {
+			t.Fatal("platform font lost")
+		}
+		if mode == appearanceDark && th.Color(theme.ColorNameBackground, theme.VariantLight) != softDarkPalette[theme.ColorNameBackground] {
+			t.Fatal("dark theme did not override light variant")
+		}
+		if mode == appearanceLight && th.Color(theme.ColorNameBackground, theme.VariantDark) != softLightPalette[theme.ColorNameBackground] {
+			t.Fatal("light theme did not override dark variant")
+		}
+	}
+}
+
+func TestResultSummaryDistinguishesQuality(t *testing.T) {
+	results := []device.ReadResult{{Quality: "GOOD"}, {Quality: "BAD"}, {Quality: "UNKNOWN"}}
+	if got := resultQualitySummary(results); got != "点位 3 · 正常 1 · 异常 1 · 未知 1" {
+		t.Fatal(got)
+	}
+}
+
+func TestWorkspaceAppearanceSnapshots(t *testing.T) {
+	d, _ := desktop(t, "")
+	d.Window().Resize(fyne.NewSize(1180, 820))
+	d.Window().Canvas().Content().Resize(fyne.NewSize(1180, 820))
+	dir := os.Getenv("S7_AI_SNAPSHOT")
+	if dir == "" {
+		dir = t.TempDir()
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ mode, name string }{{appearanceLight, "workspace-light"}, {appearanceDark, "workspace-dark"}} {
+		d.appearance.selector.SetSelected(tc.mode)
+		save := func(name string) {
+			t.Helper()
+			im := d.Window().Canvas().Capture()
+			if im.Bounds().Dx() < 800 || im.Bounds().Dy() < 600 {
+				t.Fatalf("snapshot too small: %v", im.Bounds())
+			}
+			f, err := os.Create(filepath.Join(dir, name+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(f, im)
+			closeErr := f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if closeErr != nil {
+				t.Fatal(closeErr)
+			}
+		}
+		save(tc.name)
+	}
+}
+
+func paletteLuminance(c color.Color) float64 {
+	r, g, b, _ := c.RGBA()
+	linear := func(v uint32) float64 {
+		s := float64(v) / 65535
+		if s <= 0.04045 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*linear(r) + 0.7152*linear(g) + 0.0722*linear(b)
+}
+
+func paletteContrast(a, b color.Color) float64 {
+	x, y := paletteLuminance(a), paletteLuminance(b)
+	return (math.Max(x, y)+0.05)/(math.Min(x, y)+0.05)
+}
+
+func TestSoftThemeSemanticContrast(t *testing.T) {
+	for _, palette := range []map[fyne.ThemeColorName]color.NRGBA{softLightPalette, softDarkPalette} {
+		for _, fg := range []fyne.ThemeColorName{theme.ColorNameForeground, theme.ColorNameSuccess, theme.ColorNameWarning, theme.ColorNameError, theme.ColorNameHyperlink, theme.ColorNamePlaceHolder} {
+			for _, bg := range []fyne.ThemeColorName{theme.ColorNameBackground, theme.ColorNameInputBackground, theme.ColorNameOverlayBackground, theme.ColorNameHeaderBackground, theme.ColorNameButton, theme.ColorNameSelection, theme.ColorNameMenuBackground, theme.ColorNameHover, theme.ColorNamePressed} {
+				if ratio := paletteContrast(palette[fg], palette[bg]); ratio < 4.5 {
+					t.Errorf("%s on %s: %.2f < 4.5", fg, bg, ratio)
+				}
+			}
+		}
+		for _, pair := range [][2]fyne.ThemeColorName{
+			{theme.ColorNameForegroundOnPrimary, theme.ColorNamePrimary},
+			{theme.ColorNameForegroundOnSuccess, theme.ColorNameSuccess},
+			{theme.ColorNameForegroundOnWarning, theme.ColorNameWarning},
+			{theme.ColorNameForegroundOnError, theme.ColorNameError},
+		} {
+			if ratio := paletteContrast(palette[pair[0]], palette[pair[1]]); ratio < 4.5 {
+				t.Errorf("%s on %s: %.2f < 4.5", pair[0], pair[1], ratio)
+			}
+		}
+	}
+}

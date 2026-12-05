@@ -102,6 +102,7 @@ func TestDesktopEnterSubmitsOnlyEnabledActions(t *testing.T) {
 		t.Fatal("Enter opened write confirmation without permission")
 	}
 	d.allowWrite.SetChecked(true)
+	d.writeValue.SetText("123")
 	enter(d.writeValue)
 	if d.confirmation == nil {
 		t.Fatal("Enter skipped write confirmation")
