@@ -1,12 +1,12 @@
 # S7 AI Studio
 
-为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.4.1` 正在进行 SQLite 统一改造与跨平台验收，尚未正式发布。
+为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。`v1.5.0` 正在进行 SQLite 统一数据库 v1.6.0 改造与跨平台验收，尚未正式发布。
 
 当前入口为 `s7-ai`、`s7-cli` 和 `s7-sim`。Web、AI 工具集、OPC UA、PPI、S5 和其他平台安装包属于后续阶段；选择型号档案不代表实机认证。
 
-## v1.4.1（开发 / Release 验收中）
+## v1.5.0（开发 / Release 验收中）
 
-本阶段按《工业调试工具系列 SQLite 统一数据库设计报告 v1.6》实施 S7 记录库改造。**数据库规范版本为 v1.6.0，桌面应用产品版本仍为 v1.4.1**；正式 Release 尚未发布。
+本阶段按《工业调试工具系列 SQLite 统一数据库设计报告 v1.6》实施 S7 记录库改造。**数据库规范版本为 v1.6.0，桌面应用产品版本为 v1.5.0**；正式 Release 尚未发布。
 
 - **统一驱动与连接池：** 使用 `modernc.org/sqlite v1.60.1`，单写连接、有界只读池，启用 WAL、外键和 busy_timeout。
 - **可靠写入：** `Enqueue` 明确区分接收、队满和关闭；提供 accepted / committed / rejected / uncommitted 计数，支持有限 SQLITE_BUSY / SQLITE_LOCKED 重试，并准确核算容量不足时拆批后的已提交数量。
@@ -25,7 +25,7 @@
 - 实时趋势支持同类型、同单位最多 6 点叠加；历史趋势直接读取本地归档。
 - TCP/COTP/PDU 分阶段诊断、S7 报文解析和带证据的离线规则诊断。
 
-v1.4.1 验收流程分别构建 Windows 10/11 x64 标准绿色包和 Windows 7 SP1 x64 兼容绿色包；Windows 7 真机兼容性仍需人工验证。Windows 7 兼容包使用专用补丁 Go SDK 构建，要求 Windows 7 SP1 及 Microsoft Universal CRT（KB2999226 或包含该运行库的更新），并建议安装系统安全更新。旧系统仍需现场实机验证。完整说明见 [v1.4.0 发布记录](docs/releases/v1.4.0.md)。
+v1.5.0 验收流程分别构建 Windows 10/11 x64 标准绿色包和 Windows 7 SP1 x64 兼容绿色包；Windows 7 真机兼容性仍需人工验证。Windows 7 兼容包使用专用补丁 Go SDK 构建，要求 Windows 7 SP1 及 Microsoft Universal CRT（KB2999226 或包含该运行库的更新），并建议安装系统安全更新。旧系统仍需现场实机验证。完整说明见 [v1.4.0 发布记录](docs/releases/v1.4.0.md)。
 
 ## v1.3.4
 
@@ -62,7 +62,7 @@ v1.4.1 验收流程分别构建 Windows 10/11 x64 标准绿色包和 Windows 7 S
 本机构建（需要 Go 和 Windows x64 MinGW）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.4.1 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
+powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.5.0 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
 ```
 
 产物位于 `dist/windows-gui/`，包括绿色 ZIP、SHA-256 校验和与构建清单。
