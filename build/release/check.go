@@ -364,7 +364,7 @@ func (r *release) checkWindows(pkg, work string) error {
 	return nil
 }
 
-// unpackWindows 把 Windows zip 解压到 dir。包里只能有顶层目录下的 exe 和 README.txt，路径用 /（自动更新按这个解压），
+// unpackWindows 把 Windows zip 解压到 dir。包里只能有顶层目录下的 exe、README.txt 和 VERSION.txt，路径用 /（自动更新按这个解压），
 // README 要能在记事本里正常显示。
 func unpackWindows(pkg, version, dir string) error {
 	zr, err := zip.OpenReader(pkg)
@@ -373,7 +373,7 @@ func unpackWindows(pkg, version, dir string) error {
 	}
 	defer zr.Close()
 	top := strings.TrimSuffix(filepath.Base(pkg), ".zip") + "/"
-	want := map[string]bool{top + "S7AIStudio.exe": false, top + "README.txt": false}
+	want := map[string]bool{top + "S7AIStudio.exe": false, top + "README.txt": false, top + "VERSION.txt": false}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -381,8 +381,8 @@ func unpackWindows(pkg, version, dir string) error {
 		if strings.HasSuffix(f.Name, "/") {
 			continue
 		}
-		if _, ok := want[f.Name]; !ok {
-			return fmt.Errorf("多了 %s，包里只该有 S7AIStudio.exe 和 README.txt", f.Name)
+		if seen, ok := want[f.Name]; !ok || seen || !f.Mode().IsRegular() {
+			return fmt.Errorf("安装包含额外、重复或非普通文件 %s", f.Name)
 		}
 		want[f.Name] = true
 		if path.Base(f.Name) == "README.txt" {
@@ -428,7 +428,7 @@ func checkReadme(b []byte, version string) error {
 	case !hasChangelog(text, version):
 		return fmt.Errorf("README.txt 里没有 %s 的更新记录", version)
 	}
-	for _, s := range []string{"50 MB", "托盘", "采集"} {
+	for _, s := range []string{"50 MB", "读回", "PLC"} {
 		if !bytes.Contains(text, []byte(s)) {
 			return fmt.Errorf("README.txt 里没有“%s”", s)
 		}

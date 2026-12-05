@@ -101,7 +101,7 @@ func open() (*release, error) {
 }
 
 // readmeTemplate 是打进 Windows zip 的明文说明模板；prepare 会检查提交中的内容没有被加密软件改成密文。
-const readmeTemplate = "platform/windows/README.txt"
+const readmeTemplate = "platform/windows/README-gui.template"
 
 var versionLine = regexp.MustCompile(`(?m)^var version = "(\d+\.\d+\.\d+)"`)
 

@@ -235,6 +235,9 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 		if e != nil {
 			c.snap.LastError = e.Error()
 		}
+		if result.State == "CONFIRMED" && readback != "一致" && c.snap.LastError == "" {
+			c.snap.LastError = "写入已确认，但读回" + readback
+		}
 		writeLevel := LogInfo
 		if writeErr != nil || result.State != "CONFIRMED" {
 			writeLevel = LogWarning

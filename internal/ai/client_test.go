@@ -38,7 +38,7 @@ func TestAnalyzeSendsJSONAndValidatesEvidence(t *testing.T) {
 		if req.ResponseFormat.Type != "json_object" || req.Stream || req.Model != "deepseek-flash" || len(req.Messages) != 2 || !strings.Contains(req.Messages[1].Content, "snapshot-1") {
 			t.Error("wrong JSON mode or context")
 		}
-		if !strings.Contains(req.Messages[0].Content, "S7 TCP") || !strings.Contains(req.Messages[0].Content, "TSAP") || strings.Contains(req.Messages[0].Content, "Modbus") {
+		if len(req.Messages) != 2 || !strings.Contains(req.Messages[0].Content, "S7 TCP") || !strings.Contains(req.Messages[0].Content, "TSAP") || strings.Contains(req.Messages[0].Content, "Modbus") {
 			t.Error("system prompt is not S7-specific")
 		}
 		fmt.Fprint(w, envelope(goodResult))

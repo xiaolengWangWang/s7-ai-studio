@@ -516,3 +516,34 @@ func TestDownloadUsesMirror(t *testing.T) {
 		t.Error("从镜像下载的内容不对")
 	}
 }
+
+func TestInstallZipRejectsDuplicateEntries(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(t.TempDir(), "duplicate.zip")
+	file, err := os.Create(pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(file)
+	for _, name := range []string{"top/S7AIStudio.exe", "top/S7AIStudio.exe"} {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte("new exe")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installZip(pkg, dir); err == nil {
+		t.Fatal("duplicate ZIP entry was accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, mainExe)); !os.IsNotExist(err) {
+		t.Fatal("invalid package changed installation")
+	}
+}
