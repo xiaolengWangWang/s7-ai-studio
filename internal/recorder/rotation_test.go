@@ -327,7 +327,7 @@ func TestDatabaseRotatesAt50MBWithoutLosingHistory(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	files, err := filepath.Glob(filepath.Join(filepath.Dir(path), "*.db"))
+	files, err := r.Files()
 	if err != nil || len(files) < 2 {
 		t.Fatalf("超过 50 MB 后应创建新文件，旧文件保留：%v %v", files, err)
 	}
@@ -340,10 +340,8 @@ func TestDatabaseRotatesAt50MBWithoutLosingHistory(t *testing.T) {
 		if info.Size() > 50000000 {
 			t.Errorf("单个文件超出 50 MB：%s %d", file, info.Size())
 		}
-		db, err := sql.Open(driverName, "file:"+filepath.ToSlash(file)+"?mode=ro")
-		if err != nil {
-			t.Fatal(err)
-		}
+		db, err := readDatabase(file)
+		if err != nil { t.Fatal(err) }
 		var n int
 		if err := db.QueryRow("SELECT COUNT(*) FROM events WHERE session_id = ?", id).Scan(&n); err != nil {
 			t.Fatal(err)

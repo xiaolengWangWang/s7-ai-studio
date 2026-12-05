@@ -73,7 +73,7 @@ func TestDailyFilesRollOverAtMidnight(t *testing.T) {
 	}
 	var names []string
 	for _, f := range files {
-		names = append(names, filepath.Base(f))
+		names = append(names, strings.TrimSuffix(filepath.Base(f), ".gz"))
 	}
 	want := []string{"packets-20261010-001.sqlite3", "packets-20261011-001.sqlite3", "packets-20261011-002.sqlite3"}
 	if !slices.Equal(names, want) {
