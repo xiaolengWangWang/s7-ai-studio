@@ -24,11 +24,14 @@ func TestAppearancePreservesPlatformThemeAndPreference(t *testing.T) {
 		if th.Font(fyne.TextStyle{}).Name() != th.Theme.Font(fyne.TextStyle{}).Name() {
 			t.Fatal("platform font lost")
 		}
-		if mode == appearanceDark && th.Color(theme.ColorNameBackground, theme.VariantLight) != softDarkPalette[theme.ColorNameBackground] {
-			t.Fatal("dark theme did not override light variant")
-		}
-		if mode == appearanceLight && th.Color(theme.ColorNameBackground, theme.VariantDark) != softLightPalette[theme.ColorNameBackground] {
-			t.Fatal("light theme did not override dark variant")
+		if mode != appearanceSystem {
+			palette := appearancePalettes[mode]
+			if th.Color(theme.ColorNameBackground, theme.VariantLight) != palette.light[theme.ColorNameBackground] {
+				t.Fatalf("%s did not apply its light variant", mode)
+			}
+			if th.Color(theme.ColorNameBackground, theme.VariantDark) != palette.dark[theme.ColorNameBackground] {
+				t.Fatalf("%s did not apply its dark variant", mode)
+			}
 		}
 	}
 }

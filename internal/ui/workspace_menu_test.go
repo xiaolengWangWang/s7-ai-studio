@@ -47,7 +47,7 @@ func TestWorkspaceMenusAndCommonOperations(t *testing.T) {
 	if item == nil || !item.Disabled {
 		t.Fatal("disconnected diagnostics must be disabled")
 	}
-	item = findMenuItem(menu, "深色")
+	item = findMenuItem(menu, appearancePalettes[appearanceDark].label)
 	if item == nil || item.Action == nil {
 		t.Fatal("missing theme action")
 	}
