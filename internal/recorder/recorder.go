@@ -151,6 +151,11 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 			r.path, err = r.reserveFile()
 			if err != nil { return nil, fmt.Errorf("创建报文数据库失败：%w", err) }
 		} else { r.path = latest }
+	} else if archiveInProgress(r.root) {
+		// The root volume is being compressed by a background worker. Start a
+		// successor instead of reopening the source while it is being archived.
+		r.path, err = r.reserveFile()
+		if err != nil { return nil, fmt.Errorf("创建报文数据库失败：%w", err) }
 	}
 	if daily && (len(files) == 0 || r.fileDay(r.path) != today()) {
 		if r.path, err = r.reserveFile(); err != nil {

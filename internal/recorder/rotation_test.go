@@ -327,20 +327,14 @@ func TestDatabaseRotatesAt50MBWithoutLosingHistory(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	files, err := filepath.Glob(filepath.Join(filepath.Dir(path), "*.db"))
+	waitForArchiveIdle(t, filepath.Dir(path))
+	files, err := r.Files()
 	if err != nil || len(files) < 2 {
 		t.Fatalf("超过 50 MB 后应创建新文件，旧文件保留：%v %v", files, err)
 	}
 	total := 0
 	for _, file := range files {
-		info, err := os.Stat(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Size() > 50000000 {
-			t.Errorf("单个文件超出 50 MB：%s %d", file, info.Size())
-		}
-		db, err := sql.Open(driverName, "file:"+filepath.ToSlash(file)+"?mode=ro")
+		db, err := readDatabase(file)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -349,6 +343,10 @@ func TestDatabaseRotatesAt50MBWithoutLosingHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		total += n
+		var pageSize, pageCount int64
+		if err := db.QueryRow("PRAGMA page_size").Scan(&pageSize); err != nil { t.Fatal(err) }
+		if err := db.QueryRow("PRAGMA page_count").Scan(&pageCount); err != nil { t.Fatal(err) }
+		if pageSize*pageCount > MaxFileBytes { t.Errorf("分卷逻辑大小超过 50 MB：%s %d", file, pageSize*pageCount) }
 		var integrity string
 		if err := db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
 			t.Fatalf("%s: %s %v", file, integrity, err)

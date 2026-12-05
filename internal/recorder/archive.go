@@ -135,6 +135,7 @@ func aiDiagnosticPath(path string) string {
 
 func (r *Recorder) archiveAndPruneAsync(path string) {
 	if path==""{return}
+	defer os.Remove(archiveMarkerPath(path))
 	aiErr:=writeAIDiagnostic(path)
 	gzipPath:=path+".gz"
 	if err:=gzipDatabase(path,gzipPath);err!=nil{return}

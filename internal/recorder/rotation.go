@@ -112,6 +112,32 @@ func (r *Recorder) fileDay(path string) string {
 	return ""
 }
 
+const (
+	archiveMarkerSuffix = ".archiving"
+	archiveMarkerStaleAfter = 15 * time.Minute
+)
+
+func archiveMarkerPath(path string) string { return path + archiveMarkerSuffix }
+
+// archiveInProgress hides a source database while a background archive is being
+// published. A stale marker is recovered after a crashed archiver.
+func archiveInProgress(path string) bool {
+	marker := archiveMarkerPath(path)
+	info, err := os.Stat(marker)
+	if errors.Is(err, os.ErrNotExist) { return false }
+	if err != nil { return true }
+	if time.Since(info.ModTime()) > archiveMarkerStaleAfter {
+		if os.Remove(marker) == nil { return false }
+	}
+	return true
+}
+
+func markArchiveInProgress(path string) error {
+	f, err := os.OpenFile(archiveMarkerPath(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil { return err }
+	return f.Close()
+}
+
 // Files lists the original database and its numbered successors, oldest first.
 // In daily mode it lists the daily files, oldest day first.
 func (r *Recorder) Files() ([]string, error) {
@@ -123,12 +149,14 @@ func (r *Recorder) Files() ([]string, error) {
 	for _, entry := range entries {
 		if entry.IsDir() { continue }
 		path := filepath.Join(filepath.Dir(r.root), entry.Name())
+		compressed := strings.HasSuffix(path, ".gz")
+		if !compressed && archiveInProgress(path) { continue }
 		index, ok := r.fileIndex(path)
 		if !ok { continue }
 		old := byIndex[index]
-		// Prefer the directly inspectable .db over a compressed duplicate if
-		// Windows still has an external handle open during archive cleanup.
-		if old == "" || (strings.HasSuffix(old, ".gz") && !strings.HasSuffix(path, ".gz")) { byIndex[index] = path }
+		// Once a verified archive exists, prefer it. Reopening the source .db
+		// could race with cleanup or continue writing into an archived volume.
+		if old == "" || (compressed && !strings.HasSuffix(old, ".gz")) { byIndex[index] = path }
 	}
 	files := make([]string, 0, len(byIndex))
 	for _, path := range byIndex { files = append(files, path) }
@@ -163,7 +191,8 @@ func (r *Recorder) reserveFile() (string, error) {
 		if r.daily {
 			path = fmt.Sprintf("%s-%s-%03d%s", base, day, n, ext)
 		}
-		// A compressed archive still owns this sequence number.
+		// An archive marker or compressed archive still owns this sequence number.
+		if archiveInProgress(path) { continue }
 		if _, err := os.Stat(path + ".gz"); err == nil { continue } else if !errors.Is(err, os.ErrNotExist) { return "", err }
 		// Reserve a unique filename even when several application processes rotate.
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -199,7 +228,13 @@ func (r *Recorder) rotateLocked() error {
 		if _, err := old.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil { closeErr = errors.Join(closeErr, err) }
 		closeErr = errors.Join(closeErr, old.Close())
 	}
-	if closeErr == nil { go r.archiveAndPruneAsync(oldPath) }
+	if closeErr == nil {
+		// Publish the marker before starting the goroutine so another process
+		// cannot reopen the source between rotation and archive startup.
+		if err := markArchiveInProgress(oldPath); err == nil {
+			go r.archiveAndPruneAsync(oldPath)
+		}
+	}
 	return closeErr
 }
 

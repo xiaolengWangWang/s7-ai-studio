@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,18 @@ func fakeDay(t *testing.T, start time.Time) func(time.Duration) {
 	now = func() time.Time { return time.Unix(0, clock.Load()) }
 	t.Cleanup(func() { now = time.Now })
 	return func(d time.Duration) { clock.Add(int64(d)) }
+}
+
+func waitForArchiveIdle(t *testing.T, dir string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		markers, err := filepath.Glob(filepath.Join(dir, "*.archiving"))
+		if err != nil { t.Fatal(err) }
+		if len(markers) == 0 { return }
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("等待 SQLite 后台归档完成超时")
 }
 
 func TestDailyFilesRollOverAtMidnight(t *testing.T) {
@@ -54,6 +67,7 @@ func TestDailyFilesRollOverAtMidnight(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
+	waitForArchiveIdle(t, dir)
 
 	r, err = OpenDaily(dir)
 	if err != nil {
@@ -67,13 +81,14 @@ func TestDailyFilesRollOverAtMidnight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitForArchiveIdle(t, dir)
 	files, err := r.Files()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var names []string
 	for _, f := range files {
-		names = append(names, filepath.Base(f))
+		names = append(names, strings.TrimSuffix(filepath.Base(f), ".gz"))
 	}
 	want := []string{"packets-20261010-001.sqlite3", "packets-20261011-001.sqlite3", "packets-20261011-002.sqlite3"}
 	if !slices.Equal(names, want) {
