@@ -1,6 +1,7 @@
 package recorder
 
 import (
+	"context"
 	"bytes"
 	"database/sql"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func migrationDatabase(t *testing.T, path string) *sql.DB {
@@ -115,4 +117,32 @@ func TestMigrationFailureRollsBackAddedColumns(t *testing.T) {
 	if err := db.QueryRow("SELECT detail FROM events WHERE id = 1").Scan(&detail); err != nil || detail != "原始记录" {
 		t.Fatalf("failed migration changed existing data: %q, %v", detail, err)
 	}
+}
+
+func TestFTSMigrationRebuildsLegacyEventsAndMaintainsIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-fts.sqlite3")
+	db := migrationDatabase(t, path)
+	legacySchema := strings.Replace(schema, "content='events', content_rowid='id'", "content=''", 1)
+	if _, err := db.Exec(legacySchema); err != nil { t.Fatal(err) }
+	if _, err := db.Exec(`
+		INSERT INTO sessions(id,session_uid,started_at,protocol,target,window)
+		VALUES(1,'legacy-fts-session',1,'MODBUS_TCP','legacy-target',1);
+		INSERT INTO events(session_id,time,kind,detail)
+		VALUES(1,1000,'READ_FAIL','历史日志迁移关键字');
+	`); err != nil { t.Fatal(err) }
+	if err := db.Close(); err != nil { t.Fatal(err) }
+
+	r, err := Open(path)
+	if err != nil { t.Fatal(err) }
+	defer r.Close()
+	found, err := r.SearchEventsFTS(context.Background(), 1, "迁移关键字", 10)
+	if err != nil || len(found) != 1 || found[0].Detail != "历史日志迁移关键字" {
+		t.Fatalf("legacy events were not rebuilt into FTS: %+v %v", found, err)
+	}
+	if err := r.Log(1, Event{Kind: EventReadFail, Detail: "新增触发器检索关键字"}); err != nil { t.Fatal(err) }
+	found, err = r.SearchEventsFTS(context.Background(), 1, "触发器检索", 10)
+	if err != nil || len(found) != 1 { t.Fatalf("FTS insert trigger failed: %+v %v", found, err) }
+	if err := r.Prune(time.UnixMilli(10_000)); err != nil { t.Fatal(err) }
+	found, err = r.SearchEventsFTS(context.Background(), 1, "触发器检索", 10)
+	if err != nil || len(found) != 0 { t.Fatalf("FTS delete trigger left stale rows: %+v %v", found, err) }
 }

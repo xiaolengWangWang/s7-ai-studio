@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 	version INTEGER PRIMARY KEY,
 	applied_at INTEGER NOT NULL
 );
-CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(detail, tokenize='unicode61', content='');
+CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(detail, content='events', content_rowid='id', tokenize='unicode61');
 CREATE INDEX IF NOT EXISTS sessions_recent ON sessions(started_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS packets_session ON packets(session_id, id);
 CREATE INDEX IF NOT EXISTS packets_time ON packets(time);
@@ -339,7 +339,30 @@ func migrate(db *sql.DB) error {
 		}
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE sessions SET session_uid = 'legacy-' || id WHERE session_uid = ''`); err != nil { return err }
+
+	// Upgrade legacy contentless FTS to an external-content index and rebuild it
+	// from existing events. This keeps historical logs searchable after upgrade.
+	var ftsDDL string
+	if err := conn.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='events_fts'`).Scan(&ftsDDL); err != nil { return err }
+	if !strings.Contains(strings.ToLower(ftsDDL), "content='events'") {
+		if _, err := conn.ExecContext(ctx, `DROP TABLE IF EXISTS events_fts`); err != nil { return err }
+		if _, err := conn.ExecContext(ctx, `CREATE VIRTUAL TABLE events_fts USING fts5(detail, content='events', content_rowid='id', tokenize='unicode61')`); err != nil { return err }
+		if _, err := conn.ExecContext(ctx, `INSERT INTO events_fts(events_fts) VALUES('rebuild')`); err != nil { return err }
+	}
+	if _, err := conn.ExecContext(ctx, `
+		CREATE TRIGGER IF NOT EXISTS trg_events_fts_ai AFTER INSERT ON events BEGIN
+			INSERT INTO events_fts(rowid, detail) VALUES (new.id, new.detail);
+		END;
+		CREATE TRIGGER IF NOT EXISTS trg_events_fts_ad AFTER DELETE ON events BEGIN
+			INSERT INTO events_fts(events_fts, rowid, detail) VALUES ('delete', old.id, old.detail);
+		END;
+		CREATE TRIGGER IF NOT EXISTS trg_events_fts_au AFTER UPDATE OF detail ON events BEGIN
+			INSERT INTO events_fts(events_fts, rowid, detail) VALUES ('delete', old.id, old.detail);
+			INSERT INTO events_fts(rowid, detail) VALUES (new.id, new.detail);
+		END;
+	`); err != nil { return err }
 	if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(1, CAST(strftime('%s','now') AS INTEGER)*1000)`); err != nil { return err }
+	if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(2, CAST(strftime('%s','now') AS INTEGER)*1000)`); err != nil { return err }
 	_, err = conn.ExecContext(ctx, "COMMIT")
 	return err
 }
@@ -653,7 +676,6 @@ func (r *Recorder) Log(session int64, e Event) error {
 		if stored.tx != nil || stored.rx != nil {
 			if _, err := tx.Exec(`INSERT INTO event_payloads(event_id, tx_bytes, rx_bytes) VALUES (?, ?, ?)`, id, stored.tx, stored.rx); err != nil { return err }
 		}
-		if e.Detail != "" { if _, err := tx.Exec(`INSERT INTO events_fts(rowid, detail) VALUES (?, ?)`, id, e.Detail); err != nil { return err } }
 		return tx.Commit()
 	})
 }
