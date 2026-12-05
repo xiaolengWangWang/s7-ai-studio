@@ -1,0 +1,77 @@
+name: Prepare v1.3.2 Windows release
+on:
+  push:
+    branches: ['release/v1.3.2-windows']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      VERSION: '1.3.2'
+      TEST_RUN: '47471578990'
+      RELEASE_COMMIT: '28e995ca4d027f84b6e67ebb61290ae24fe807c3'
+    steps:
+      - name: Verify tested main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$TEST_RUN" | jq -e --arg sha "$RELEASE_COMMIT" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .status == "completed" and .conclusion == "success"'
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" = "$RELEASE_COMMIT"
+          gh run download "$TEST_RUN" --repo "$REPO" --name windows-gui-package --dir dist/release-ci
+      - name: Validate artifact and prepare release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, zipfile
+          root = pathlib.Path('dist/release-ci')
+          v = os.environ['VERSION']
+          sha = os.environ['RELEASE_COMMIT']
+          name = f'S7AIStudio-{v}-Windows-x64.zip'
+          m = json.loads((root / 'build-manifest.json').read_text(encoding='utf-8-sig'))
+          assert m['version'] == v and m['commit'] == sha and m['dirty'] is False
+          data = (root / name).read_bytes()
+          digest = hashlib.sha256(data).hexdigest()
+          assert m['zip'] == name and m['bytes'] == len(data) and m['sha256'] == digest
+          assert (root / 'SHA256SUMS.txt').read_text().strip() == f'{digest}  {name}'
+          with zipfile.ZipFile(root / name) as z:
+              prefix = f'S7AIStudio-{v}-Windows-x64/'
+              names = [prefix + s for s in ('S7AIStudio.exe', 'README.txt', 'VERSION.txt')]
+              assert sorted(z.namelist()) == sorted(names)
+              exe = z.read(names[0])
+              assert exe.startswith(b'MZ') and hashlib.sha256(exe).hexdigest() == m['exeSha256']
+              assert z.read(names[2]).decode('utf-8-sig').strip() == v
+          notes = f"""# S7 AI Studio v{v}
+
+          - 修复 Windows 更新 ZIP 路径及文件安全校验。
+          - PLC 写入确认后读回不一致或无法确认时返回错误。
+          - 完善 V 区地址类型校验及 S7 AI 诊断提示词。
+          - 主分支 CI #27 通过，标准 Windows x64 包来自该次 CI。
+          - Windows 7 SP1 x64 兼容包待使用专用工具链构建；本草稿暂不公开发布。真实 PLC 仍待验证。
+
+          ## SHA-256
+
+          {digest}  {name}
+          """
+          pathlib.Path('dist/release-notes.md').write_text(notes, encoding='utf-8')
+          PY
+      - name: Create draft release and upload tested package
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          name="S7AIStudio-$VERSION-Windows-x64.zip"
+          if gh release view "$tag" --repo "$REPO" --json isDraft >/tmp/release-state.json 2>/dev/null; then
+            jq -e '.isDraft == true' /tmp/release-state.json
+            test "$(gh api "repos/$REPO/commits/$tag" --jq '.sha')" = "$RELEASE_COMMIT"
+            gh release edit "$tag" --repo "$REPO" --notes-file dist/release-notes.md
+          else
+            gh release create "$tag" --repo "$REPO" --target "$RELEASE_COMMIT" --title "S7 AI Studio $tag" --notes-file dist/release-notes.md --draft
+          fi
+          gh release upload "$tag" "dist/release-ci/$name" --repo "$REPO" --clobber
+          digest="$(sha256sum "dist/release-ci/$name" | cut -d' ' -f1)"
+          gh api "repos/$REPO/releases/tags/$tag" | jq -e --arg name "$name" --arg sum "sha256:$digest" '.draft == true and ([.assets[] | select(.name == $name and .digest == $sum and .state == "uploaded")] | length == 1)'
