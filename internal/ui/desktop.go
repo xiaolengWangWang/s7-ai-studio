@@ -26,8 +26,10 @@ type Desktop struct {
 	resultQuality *widget.Select
 	resultFilterInfo *widget.Label
 	visibleResultRows []int
-	favoritePoints map[device.Address]bool
+	favoritePoints map[string]bool
+	favoriteKey string
 	trends *trendBuffer
+	trendDialogOpen bool
 	trendRefresh func()
 
 	parent *Desktop
@@ -329,7 +331,8 @@ func (d *Desktop) refresh(s service.Snapshot) {
 	d.revision = s.Revision
 	if d.generation != s.Generation {
 		d.generation = s.Generation
-		d.favoritePoints = nil
+		d.favoriteKey = favoriteStorageKey(s.Target,d.family.Selected)
+		d.favoritePoints = loadFavoritePoints(d.app.Preferences(),d.favoriteKey)
 		d.trends = nil
 		d.controlPoint = nil
 		d.controlGeneration = 0

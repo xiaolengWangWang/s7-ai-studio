@@ -55,7 +55,7 @@ func newWorkspaceMenu(d *Desktop) *workspaceMenu {
 	m.main = fyne.NewMainMenu(
 		fyne.NewMenu("文件", fyne.NewMenuItem("新建设备工作区…", d.openDeviceWorkspace), fyne.NewMenuItemSeparator(), action("导入点表…", d.importBtn), action("复制结果", d.copyResultBtn),
 			action("清除点表", d.clearTableBtn), fyne.NewMenuItemSeparator(), action("打开记录目录", d.openRecordBtn)),
-		fyne.NewMenu("连接", fyne.NewMenuItem("保存连接配置…", d.showSaveProfile), fyne.NewMenuItem("连接配置管理…", d.showProfiles), m.reconnect, fyne.NewMenuItemSeparator(), fyne.NewMenuItem("高级连接配置…", func() { d.showAdvanced() }),
+		fyne.NewMenu("连接", fyne.NewMenuItem("保存连接配置…", d.showSaveProfile), fyne.NewMenuItem("导入连接配置…",d.importProfiles), fyne.NewMenuItem("导出连接配置…",d.exportProfiles), fyne.NewMenuItem("连接配置管理…", d.showProfiles), m.reconnect, fyne.NewMenuItemSeparator(), fyne.NewMenuItem("高级连接配置…", func() { d.showAdvanced() }),
 			action("检查配置", d.configCheckBtn), fyne.NewMenuItem("分阶段通讯诊断…", d.showConnectionDiagnosis), action("查询设备连接数", d.diagnosticsBtn)),
 		fyne.NewMenu("视图", appearance, fyne.NewMenuItem("收藏 / 取消收藏选中点位",d.toggleFavoritePoint), fyne.NewMenuItem("实时趋势…",d.showTrend), fyne.NewMenuItem("历史报文…", func() { openPanel("历史报文", history) })),
 		fyne.NewMenu("工具", action("启动本机演示", d.demoBtn), action("停止演示", d.stopDemoBtn)),

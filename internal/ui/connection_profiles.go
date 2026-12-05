@@ -2,6 +2,9 @@ package ui
 
 import (
 	"encoding/json"
+	"bytes"
+	"io"
+	"path/filepath"
 	"fmt"
 	"sort"
 	"strconv"
@@ -113,4 +116,90 @@ func (d *Desktop) showProfiles() {
 	popup=dialog.NewCustom("连接配置管理","关闭",container.NewVBox(selected,details,widget.NewLabel("加载仅填充参数，不会自动连接或控制设备。"),container.NewGridWithColumns(2,load,remove)),d.win)
 	popup.Resize(settingsDialogSize(d.win.Canvas().Size(),520,250))
 	popup.Show()
+}
+
+const maxProfileExportBytes=1<<20
+type profileExport struct {
+	Version int `json:"version"`
+	Profiles []savedConnection `json:"profiles"`
+}
+type profileJSONFilter struct{}
+func(profileJSONFilter) Matches(uri fyne.URI)bool{return uri!=nil&&strings.EqualFold(filepath.Ext(uri.Name()),".json")}
+
+func validateProfileList(profiles []savedConnection)error{
+	if len(profiles)>maxConnectionProfiles{return fmt.Errorf("连接配置最多 %d 组",maxConnectionProfiles)}
+	seen:=make(map[string]bool,len(profiles))
+	for i,p:=range profiles{
+		name:=strings.TrimSpace(p.Name)
+		if name==""||len([]rune(name))>80{return fmt.Errorf("第 %d 组配置名称无效",i+1)}
+		if name!=p.Name{return fmt.Errorf("第 %d 组配置名称含首尾空格",i+1)}
+		if seen[name]{return fmt.Errorf("配置名称重复：%s",name)}
+		seen[name]=true
+		if _,err:=p.Config.CheckConnectionConfig();err!=nil{return fmt.Errorf("配置 %q 无效：%w",name,err)}
+	}
+	return nil
+}
+func encodeProfileExport(profiles []savedConnection)([]byte,error){
+	if err:=validateProfileList(profiles);err!=nil{return nil,err}
+	data,err:=json.MarshalIndent(profileExport{Version:1,Profiles:profiles},"","  ")
+	if err!=nil{return nil,err}
+	if len(data)>maxProfileExportBytes{return nil,fmt.Errorf("导出文件超过 1 MB")}
+	return append(data,'\n'),nil
+}
+func decodeProfileExport(data []byte)([]savedConnection,error){
+	if len(data)==0||len(data)>maxProfileExportBytes{return nil,fmt.Errorf("配置文件为空或超过 1 MB")}
+	dec:=json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var doc profileExport
+	if err:=dec.Decode(&doc);err!=nil{return nil,fmt.Errorf("配置 JSON 格式错误：%w",err)}
+	var extra any
+	if err:=dec.Decode(&extra);err!=io.EOF{return nil,fmt.Errorf("配置文件包含多余内容")}
+	if doc.Version!=1{return nil,fmt.Errorf("不支持的配置文件版本：%d",doc.Version)}
+	if err:=validateProfileList(doc.Profiles);err!=nil{return nil,err}
+	return doc.Profiles,nil
+}
+func mergeImportedProfiles(existing,incoming []savedConnection)([]savedConnection,error){
+	if err:=validateProfileList(existing);err!=nil{return nil,err}
+	if err:=validateProfileList(incoming);err!=nil{return nil,err}
+	merged:=append([]savedConnection(nil),existing...)
+	seen:=make(map[string]bool,len(existing)+len(incoming))
+	for _,p:=range existing{seen[p.Name]=true}
+	for _,p:=range incoming{
+		if seen[p.Name]{return nil,fmt.Errorf("配置名称已存在：%s；未导入任何配置",p.Name)}
+		seen[p.Name]=true
+		merged=append(merged,p)
+	}
+	if len(merged)>maxConnectionProfiles{return nil,fmt.Errorf("导入后超过 %d 组配置；未导入任何配置",maxConnectionProfiles)}
+	sort.Slice(merged,func(i,j int)bool{return merged[i].Name<merged[j].Name})
+	return merged,nil
+}
+func(d *Desktop) exportProfiles(){
+	profiles,err:=d.profiles();if err!=nil{dialog.ShowError(err,d.win);return}
+	data,err:=encodeProfileExport(profiles);if err!=nil{dialog.ShowError(err,d.win);return}
+	save:=dialog.NewFileSave(func(w fyne.URIWriteCloser,err error){
+		if err!=nil{dialog.ShowError(err,d.win);return};if w==nil{return}
+		_,writeErr:=w.Write(data);closeErr:=w.Close();if writeErr==nil{writeErr=closeErr}
+		if writeErr!=nil{dialog.ShowError(writeErr,d.win);return}
+		dialog.ShowInformation("导出完成",fmt.Sprintf("已导出 %d 组连接配置。文件仅包含连接参数，不包含密码。",len(profiles)),d.win)
+	},d.win)
+	save.SetFileName("S7-AI-Studio-连接配置.json")
+	save.SetFilter(profileJSONFilter{})
+	save.Show()
+}
+func(d *Desktop) importProfiles(){
+	open:=dialog.NewFileOpen(func(r fyne.URIReadCloser,err error){
+		if err!=nil{if r!=nil{_ = r.Close()};dialog.ShowError(err,d.win);return};if r==nil{return}
+		defer r.Close()
+		if !(profileJSONFilter{}).Matches(r.URI()){dialog.ShowError(fmt.Errorf("请选择 JSON 配置文件"),d.win);return}
+		data,err:=io.ReadAll(io.LimitReader(r,maxProfileExportBytes+1));if err!=nil{dialog.ShowError(err,d.win);return}
+		incoming,err:=decodeProfileExport(data);if err!=nil{dialog.ShowError(err,d.win);return}
+		existing,err:=d.profiles();if err!=nil{dialog.ShowError(err,d.win);return}
+		merged,err:=mergeImportedProfiles(existing,incoming);if err!=nil{dialog.ShowError(err,d.win);return}
+		if err=d.storeProfiles(merged);err!=nil{dialog.ShowError(err,d.win);return}
+		dialog.ShowInformation("导入完成",fmt.Sprintf("成功导入 %d 组连接配置。不会自动连接 PLC。",len(incoming)),d.win)
+	},d.win)
+	open.SetTitleText("导入连接配置 JSON")
+	open.SetConfirmText("导入")
+	open.SetFilter(profileJSONFilter{})
+	open.Show()
 }
