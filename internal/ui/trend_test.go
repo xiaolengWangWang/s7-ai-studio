@@ -8,7 +8,7 @@ import (
 	"s7-ai-studio/internal/device"
 )
 func TestTrendDedupAndQuality(t *testing.T){
-	a,_:=device.ParseAddress("DB1.DBD0","DINT",1)
+	a,_:=device.ParseAddress("DB1.DBB0","DINT",1)
 	at:=time.Now()
 	b:=&trendBuffer{generation:1,target:"demo",series:make(map[device.Address][]trendSample)}
 	r:=device.ReadResult{Address:a,Quality:"GOOD",Time:at,Value:device.Value{Type:"DINT",Integer:"0"}}
@@ -20,7 +20,7 @@ func TestTrendDedupAndQuality(t *testing.T){
 	if data:=trendCSV(b,a);!strings.Contains(data,"GOOD,0")||!strings.Contains(data,"GOOD,-2")||!strings.Contains(data,"BAD,"){t.Fatal(data)}
 }
 func TestTrendBounded(t *testing.T){
-	a,_:=device.ParseAddress("DB1.DBD0","DINT",1)
+	a,_:=device.ParseAddress("DB1.DBB0","DINT",1)
 	b:=&trendBuffer{series:make(map[device.Address][]trendSample)}
 	at:=time.Now()
 	for i:=0;i<maxTrendSamples+10;i++{b.appendResults([]device.ReadResult{{Address:a,Quality:"GOOD",Time:at.Add(time.Duration(i)*time.Second),Value:device.Value{Type:"DINT",Integer:"1"}}})}
@@ -28,14 +28,14 @@ func TestTrendBounded(t *testing.T){
 }
 
 func TestTrendOverlayCompatibilityAndCSV(t *testing.T){
-	a,_:=device.ParseAddress("DB1.DBD0","REAL",1);b,_:=device.ParseAddress("DB1.DBD4","REAL",1);c,_:=device.ParseAddress("DB1.DBD8","DINT",1);d,_:=device.ParseAddress("DB1.DBD12","REAL",1)
+	a,_:=device.ParseAddress("DB1.DBB0","REAL",1);b,_:=device.ParseAddress("DB1.DBB4","REAL",1);c,_:=device.ParseAddress("DB1.DBD8","DINT",1);d,_:=device.ParseAddress("DB1.DBD12","REAL",1)
 	now:=time.Now();tr:=newTrendBuffer("plc",7);tr.units[a]="°C";tr.units[b]="°C";tr.units[c]="";tr.units[d]="bar"
 	for _,x:=range []device.Address{a,b,c,d}{tr.appendResults([]device.ReadResult{{Address:x,Quality:"GOOD",Time:now,Value:device.Value{Type:x.Type,Real:12,Integer:"12"}}})}
 	got:=trendCompatible(tr,a);if len(got)!=2||got[0]!=a||got[1]!=b{t.Fatalf("compatible %+v",got)}
-	data:=trendCSVMany(tr,got);if !strings.Contains(data,"DB1.DBD0")||!strings.Contains(data,"DB1.DBD4")||strings.Contains(data,"DB1.DBD8"){t.Fatal(data)}
+	data:=trendCSVMany(tr,got);if !strings.Contains(data,"DB1.DBB0")||!strings.Contains(data,"DB1.DBB4")||strings.Contains(data,"DB1.DBD8"){t.Fatal(data)}
 }
 func TestHistoricalTrendUsesOnlyArchivedReadResults(t *testing.T){
-	a,_:=device.ParseAddress("DB1.DBD0","DINT",1);at:=time.Now()
+	a,_:=device.ParseAddress("DB1.DBB0","DINT",1);at:=time.Now()
 	read:=device.ReadResult{Address:a,Quality:"GOOD",Time:at,Value:device.Value{Type:"DINT",Integer:"42"}}
 	packets:=[]device.Event{{Time:at,Results:[]device.EventResult{{Read:&read}}},{Time:at.Add(time.Second),Results:[]device.EventResult{{Write:&device.WriteResult{}}}}}
 	tr:=trendFromPackets("plc",12,packets);s:=tr.series[a]
