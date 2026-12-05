@@ -268,12 +268,15 @@ func (r *Recorder) ensureSessionLocked(id int64) error {
 }
 
 func readDatabase(path string) (*sql.DB, error) {
-	return openReadPool(path)
+	return OpenArchiveReadOnly(path, "")
 }
 
 // Snapshot copies the database at path, including rows still in its WAL, into a
 // new self-contained file dst (which must not exist). It is safe while writing.
 func Snapshot(path, dst string) error {
+	var err error
+	path, err = archivePathForRead(path, "")
+	if err != nil { return err }
 	db, err := sql.Open(driverName, snapshotDSN(path))
 	if err != nil { return err }
 	db.SetMaxOpenConns(1)
