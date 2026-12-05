@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,9 @@ func TestAIDiagnosticIsValidAndBounded(t *testing.T) {
 	var payload map[string]any
 	if err:=json.Unmarshal(data,&payload);err!=nil{t.Fatal(err)}
 	if payload["schema_version"]!=float64(1)||len(payload["sessions"].([]any))!=1||len(payload["fault_windows"].([]any))!=1{t.Fatalf("incomplete diagnostic: %s",data)}
+	if strings.Contains(string(data), "plc:102") || strings.Contains(string(data), "payload_hex") {
+		t.Fatalf("default AI diagnostic must redact device address and raw payload: %s", data)
+	}
 	dst:=filepath.Join(t.TempDir(),"export","s7.ai.json")
 	if err:=ExportAIDiagnostic(path,dst);err!=nil{t.Fatal(err)}
 	if _,err:=os.Stat(dst);err!=nil{t.Fatal(err)}

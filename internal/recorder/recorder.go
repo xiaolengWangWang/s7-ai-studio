@@ -109,6 +109,7 @@ type Recorder struct {
 	closeOnce sync.Once
 	closeErr  error
 	writeErr  error        // only the writer sets this; Close reads it after done
+	maintenanceErr error  // archive/checkpoint failures are visible through Health
 	registered bool        // root writer registry membership
 	Dropped   atomic.Int64 // 缓冲满或写入失败而丢掉的记录数，状态栏会提示
 	running   sync.Map     // 本进程里开始了、还没结束的会话 ID
@@ -500,7 +501,14 @@ func (r *Recorder) insertBatch(batch []item) error {
 func (r *Recorder) Health() (int64, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.Dropped.Load(), r.writeErr
+	return r.Dropped.Load(), errors.Join(r.writeErr, r.maintenanceErr)
+}
+
+func (r *Recorder) recordMaintenanceError(err error) {
+	if err == nil { return }
+	r.mu.Lock()
+	r.maintenanceErr = errors.Join(r.maintenanceErr, err)
+	r.mu.Unlock()
 }
 
 func (r *Recorder) Close() error {
@@ -857,14 +865,16 @@ func (r *Recorder) Packets(session int64, limit int) ([]device.Event, error) {
 func (r *Recorder) Prune(before time.Time) error {
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
-	if _, err := r.db.Exec(`DELETE FROM packets WHERE time < ?`, before.UnixMicro()); err != nil {
-		return err
+	if archiveInProgress(r.path) {
+		if err := r.rotateLocked(); err != nil { return err }
 	}
-	if _, err := r.db.Exec(`DELETE FROM events WHERE time < ?`, before.UnixMilli()); err != nil {
-		return err
-	}
-	_, err := r.db.Exec(`DELETE FROM sessions WHERE COALESCE(ended_at, started_at) < ?
+	tx, err := r.db.Begin()
+	if err != nil { return err }
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM packets WHERE time < ?`, before.UnixMicro()); err != nil { return err }
+	if _, err := tx.Exec(`DELETE FROM events WHERE time < ?`, before.UnixMilli()); err != nil { return err }
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE COALESCE(ended_at, started_at) < ?
 		AND NOT EXISTS (SELECT 1 FROM packets WHERE session_id = sessions.id)
-		AND NOT EXISTS (SELECT 1 FROM events WHERE session_id = sessions.id)`, before.UnixMilli())
-	return err
+		AND NOT EXISTS (SELECT 1 FROM events WHERE session_id = sessions.id)`, before.UnixMilli()); err != nil { return err }
+	return tx.Commit()
 }

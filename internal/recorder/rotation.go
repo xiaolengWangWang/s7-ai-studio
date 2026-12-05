@@ -18,6 +18,18 @@ import (
 	"s7-ai-studio/internal/device"
 )
 
+// checkpointWAL requires every WAL frame to be copied into the main database
+// before the source file can be compressed or removed.
+func checkpointWAL(db *sql.DB) error {
+	var busy, logFrames, checkpointed int64
+	if err := db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil { return err }
+	if busy != 0 || (logFrames >= 0 && checkpointed < logFrames) {
+		return fmt.Errorf("WAL 检查点未完成：busy=%d log=%d checkpointed=%d", busy, logFrames, checkpointed)
+	}
+	return nil
+}
+
+
 // MaxFileBytes limits each SQLite database to 50 MB (decimal bytes).
 // SQLite's temporary WAL/SHM files are separate from the database file.
 const MaxFileBytes int64 = 50_000_000
@@ -273,11 +285,15 @@ func (r *Recorder) rotateLocked() error {
 	// and closing the old writer so its WAL can become a self-contained file.
 	var closeErr error
 	if oldRead != nil { closeErr = errors.Join(closeErr, oldRead.Close()) }
+	checkpointOK := true
 	if old != nil {
-		if _, err := old.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil { closeErr = errors.Join(closeErr, err) }
+		if err := checkpointWAL(old); err != nil {
+			checkpointOK = false
+			r.recordMaintenanceError(fmt.Errorf("分卷 %s 暂不归档：%w", oldPath, err))
+		}
 		closeErr = errors.Join(closeErr, old.Close())
 	}
-	if closeErr == nil && activeRecorderCount(r.root) == 1 {
+	if closeErr == nil && checkpointOK && activeRecorderCount(r.root) == 1 {
 		// Do not compress a volume while another Recorder can still be writing it.
 		if err := markArchiveInProgress(oldPath); err == nil {
 			go r.archiveAndPruneAsync(oldPath)
@@ -287,6 +303,9 @@ func (r *Recorder) rotateLocked() error {
 }
 
 func (r *Recorder) writeLocked(write func() error) error {
+	if archiveInProgress(r.path) {
+		if err := r.rotateLocked(); err != nil { return err }
+	}
 	if r.daily && r.fileDay(r.path) != today() {
 		// Past midnight: continue in a file for the new day. Sessions that
 		// span midnight are copied into it by ensureSessionLocked.
@@ -360,12 +379,30 @@ func Snapshot(path, dst string) error {
 	var err error
 	path, err = archivePathForRead(path, "")
 	if err != nil { return err }
+	if _, err := os.Stat(dst); err == nil { return fmt.Errorf("快照目标已存在：%s", dst) } else if !errors.Is(err, os.ErrNotExist) { return err }
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil { return err }
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".sqlite-snapshot-*.tmp")
+	if err != nil { return err }
+	tmpPath := tmp.Name()
+	if err := tmp.Close(); err != nil { _ = os.Remove(tmpPath); return err }
+	defer os.Remove(tmpPath)
 	db, err := sql.Open(driverName, snapshotDSN(path))
 	if err != nil { return err }
 	db.SetMaxOpenConns(1)
-	defer db.Close()
-	_, err = db.Exec(`VACUUM INTO ?`, dst)
-	return err
+	_, err = db.Exec(`VACUUM INTO ?`, tmpPath)
+	closeErr := db.Close()
+	if err == nil { err = closeErr }
+	if err != nil { return err }
+	if !validSQLiteFile(tmpPath) { return errors.New("VACUUM INTO 生成的快照不是有效 SQLite 数据库") }
+	check, err := sql.Open(driverName, "file:"+filepath.ToSlash(tmpPath)+"?mode=ro")
+	if err != nil { return err }
+	var integrity string
+	err = check.QueryRow("PRAGMA integrity_check").Scan(&integrity)
+	closeErr = check.Close()
+	if err == nil { err = closeErr }
+	if err != nil { return err }
+	if integrity != "ok" { return fmt.Errorf("快照完整性检查失败：%s", integrity) }
+	return os.Rename(tmpPath, dst)
 }
 
 // File queries use independent read-only connections, including for the active

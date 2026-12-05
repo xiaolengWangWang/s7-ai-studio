@@ -103,11 +103,25 @@ func pruneArchiveCache(dir, keep string) {
 	for _, file := range files { if extra<=0 { break }; if file.path==keep { continue }; if os.Remove(file.path)==nil { extra-- } }
 }
 
+func fileSHA256(path string) ([32]byte, error) {
+	var sum [32]byte
+	f, err := os.Open(path)
+	if err != nil { return sum, err }
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil { return sum, err }
+	copy(sum[:], h.Sum(nil))
+	return sum, nil
+}
+
 func gzipDatabase(path, destination string) error {
+	sourceHash, err := fileSHA256(path)
+	if err != nil { return err }
 	if _, err := os.Stat(destination); err == nil {
-		if validateGzipDatabase(destination)==nil { return nil }
-		if err:=os.Remove(destination);err!=nil{return err}
-	}
+		archivedHash, validateErr := validateGzipDatabase(destination)
+		if validateErr == nil && archivedHash == sourceHash { return nil }
+		if err := os.Remove(destination); err != nil { return err }
+	} else if !errors.Is(err, os.ErrNotExist) { return err }
 	src,err:=os.Open(path);if err!=nil{return err};defer src.Close()
 	tmp,err:=os.CreateTemp(filepath.Dir(destination),".sqlite-archive-*.tmp");if err!=nil{return err}
 	tmpPath:=tmp.Name();defer os.Remove(tmpPath)
@@ -115,17 +129,24 @@ func gzipDatabase(path, destination string) error {
 	zw.Header.ModTime=time.Time{};zw.Header.OS=255
 	_,err=io.Copy(zw,src);closeGzip:=zw.Close();if err==nil{err=closeGzip};if err==nil{err=tmp.Sync()}
 	closeFile:=tmp.Close();if err==nil{err=closeFile};if err!=nil{return err}
-	if err:=validateGzipDatabase(tmpPath);err!=nil{return err}
+	archivedHash, err := validateGzipDatabase(tmpPath)
+	if err != nil { return err }
+	if archivedHash != sourceHash { return errors.New("SQLite 源库与 GZIP 归档 SHA-256 不一致") }
 	return os.Rename(tmpPath,destination)
 }
 
-func validateGzipDatabase(path string) error {
-	f,err:=os.Open(path);if err!=nil{return err};defer f.Close()
-	zr,err:=gzip.NewReader(f);if err!=nil{return err};defer zr.Close()
+func validateGzipDatabase(path string) ([32]byte, error) {
+	var sum [32]byte
+	f,err:=os.Open(path);if err!=nil{return sum,err};defer f.Close()
+	zr,err:=gzip.NewReader(f);if err!=nil{return sum,err};defer zr.Close()
 	var header [16]byte
-	if _,err:=io.ReadFull(zr,header[:]);err!=nil{return err}
-	if string(header[:])!="SQLite format 3\x00"{return errors.New("压缩文件不是 SQLite 数据库")}
-	_,err=io.Copy(io.Discard,zr);return err
+	if _,err:=io.ReadFull(zr,header[:]);err!=nil{return sum,err}
+	if string(header[:])!="SQLite format 3\x00"{return sum,errors.New("压缩文件不是 SQLite 数据库")}
+	h := sha256.New()
+	_, _ = h.Write(header[:])
+	if _,err:=io.Copy(h,zr);err!=nil{return sum,err}
+	copy(sum[:],h.Sum(nil))
+	return sum,nil
 }
 
 func aiDiagnosticPath(path string) string {
@@ -136,11 +157,35 @@ func aiDiagnosticPath(path string) string {
 func (r *Recorder) archiveAndPruneAsync(path string) {
 	if path==""{return}
 	defer os.Remove(archiveMarkerPath(path))
+	if _, err := os.Stat(path); err != nil {
+		r.recordMaintenanceError(fmt.Errorf("归档源文件不可用 %s：%w", path, err))
+		return
+	}
+	db, err := sql.Open(driverName, writeDSN(path))
+	if err != nil { r.recordMaintenanceError(err); return }
+	db.SetMaxOpenConns(1)
+	checkpointErr := checkpointWAL(db)
+	closeErr := db.Close()
+	if checkpointErr == nil { checkpointErr = closeErr }
+	if checkpointErr != nil {
+		r.recordMaintenanceError(fmt.Errorf("分卷 %s WAL 检查点受阻，保留原库及 WAL：%w", path, checkpointErr))
+		return
+	}
 	aiErr:=writeAIDiagnostic(path)
 	gzipPath:=path+".gz"
-	if err:=gzipDatabase(path,gzipPath);err!=nil{return}
-	if aiErr==nil { if err:=os.Remove(path);err!=nil{return} }
-	_ = r.pruneArchives()
+	if err:=gzipDatabase(path,gzipPath);err!=nil{
+		r.recordMaintenanceError(fmt.Errorf("压缩分卷 %s 失败：%w", path, err))
+		return
+	}
+	if aiErr==nil {
+		if err:=os.Remove(path);err!=nil{
+			r.recordMaintenanceError(fmt.Errorf("归档已生成但原库未删除 %s：%w", path, err))
+			return
+		}
+	} else {
+		r.recordMaintenanceError(fmt.Errorf("分卷 %s AI 诊断包生成失败，保留原库：%w", path, aiErr))
+	}
+	if err:=r.pruneArchives();err!=nil{r.recordMaintenanceError(err)}
 }
 
 func (r *Recorder) pruneArchives() error {
@@ -173,7 +218,7 @@ type aiSession struct {
 	ID int64 `json:"id"`
 	UID string `json:"session_uid,omitempty"`
 	Protocol string `json:"protocol"`
-	Target string `json:"target"`
+	Target string `json:"target,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	EndedAt time.Time `json:"ended_at,omitempty"`
 	Packets int `json:"packets"`
@@ -204,12 +249,22 @@ type aiPacket struct {
 	Truncated bool `json:"payload_truncated,omitempty"`
 }
 
+type aiDiagnosticOptions struct {
+	includeDeviceAddress bool
+	includeRawPayload bool
+}
+
 func buildAIDiagnostic(path string) ([]byte,error) {
+	return buildAIDiagnosticWithOptions(path, aiDiagnosticOptions{})
+}
+
+func buildAIDiagnosticWithOptions(path string, options aiDiagnosticOptions) ([]byte,error) {
 	db,err:=readDatabase(path);if err!=nil{return nil,err};defer db.Close()
 	out:=aiDiagnostic{SchemaVersion:1,GeneratedAt:time.Now().UTC(),Database:filepath.Base(path)}
 	sessions,err:=(&Recorder{db:db}).Sessions(20);if err!=nil{return nil,err}
 	for _,s:=range sessions{
-		x:=aiSession{ID:s.ID,UID:s.UID,Protocol:string(s.Protocol),Target:s.Target,StartedAt:s.Start.UTC(),Packets:s.Packets,Errors:s.Errors,Faults:s.Faults}
+		x:=aiSession{ID:s.ID,UID:s.UID,Protocol:string(s.Protocol),StartedAt:s.Start.UTC(),Packets:s.Packets,Errors:s.Errors,Faults:s.Faults}
+		if options.includeDeviceAddress { x.Target = s.Target }
 		if !s.End.IsZero(){x.EndedAt=s.End.UTC()};out.Sessions=append(out.Sessions,x)
 	}
 	groups,err:=db.Query(`SELECT status,COALESCE(error,''),COUNT(*),MIN(time),MAX(time)
@@ -240,7 +295,10 @@ func buildAIDiagnostic(path string) ([]byte,error) {
 			var p aiPacket;var stamp int64;var raw []byte;var codec int
 			if err:=rows.Scan(&stamp,&p.Direction,&p.Status,&p.Operation,&raw,&codec);err!=nil{rows.Close();return nil,err}
 			p.Time=time.UnixMicro(stamp).UTC()
-			if len(raw)>0{decoded,err:=decodeDataLimit(raw,codec,1<<20);if err==nil{p.Truncated=len(decoded)>128;decoded=decoded[:min(len(decoded),128)];p.PayloadHex=hex.EncodeToString(decoded)}else{p.Truncated=true}}
+			if options.includeRawPayload && len(raw)>0 {
+				decoded,err:=decodeDataLimit(raw,codec,1<<20)
+				if err==nil { p.Truncated=len(decoded)>128; decoded=decoded[:min(len(decoded),128)]; p.PayloadHex=hex.EncodeToString(decoded) } else { p.Truncated=true }
+			}
 			w.NearbyPackets=append(w.NearbyPackets,p)
 		}
 		if err:=rows.Err();err!=nil{rows.Close();return nil,err};rows.Close()
@@ -269,6 +327,15 @@ func writeAIDiagnostic(path string) error {
 
 // AIDiagnosticJSON returns the bounded local evidence package for preview or manual export.
 func AIDiagnosticJSON(databasePath string) ([]byte, error) { return buildAIDiagnostic(databasePath) }
+
+// AIDiagnosticJSONWithOptions includes sensitive device addresses and/or raw
+// payload bytes only when the caller explicitly opts in.
+func AIDiagnosticJSONWithOptions(databasePath string, includeDeviceAddress, includeRawPayload bool) ([]byte, error) {
+	return buildAIDiagnosticWithOptions(databasePath, aiDiagnosticOptions{
+		includeDeviceAddress: includeDeviceAddress,
+		includeRawPayload: includeRawPayload,
+	})
+}
 
 // ExportAIDiagnostic creates a local JSON evidence package; it never uploads data.
 func ExportAIDiagnostic(databasePath,destination string) error {
