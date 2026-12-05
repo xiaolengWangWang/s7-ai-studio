@@ -76,4 +76,9 @@ func TestAIDiagnosticIsValidAndBounded(t *testing.T) {
 	dst:=filepath.Join(t.TempDir(),"export","s7.ai.json")
 	if err:=ExportAIDiagnostic(path,dst);err!=nil{t.Fatal(err)}
 	if _,err:=os.Stat(dst);err!=nil{t.Fatal(err)}
+	private, err := AIDiagnosticJSONWithOptions(path, true, true)
+	if err != nil { t.Fatal(err) }
+	if !strings.Contains(string(private), "plc:102") || !strings.Contains(string(private), "payload_hex") {
+		t.Fatalf("explicit sensitive-data opt-in did not include selected evidence: %s", private)
+	}
 }
