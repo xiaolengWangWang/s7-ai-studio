@@ -6,6 +6,8 @@ import (
 
 	"fyne.io/fyne/v2"
 	desktopdriver "fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 )
 
 func TestPointClickTrackerRecognizesSamePositionDoubleClick(t *testing.T) {
@@ -118,6 +120,67 @@ func TestResultTableIgnoresHeaderAndBlankAreaDoubleClick(t *testing.T) {
 
 			if opened {
 				t.Fatalf("%s double-click opened a point", tc.name)
+			}
+		})
+	}
+}
+
+func newHitTestResultTable(t *testing.T) *resultTable {
+	t.Helper()
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	table := newResultTable(
+		func() (int, int) { return 1, 1 },
+		func() fyne.CanvasObject { return widget.NewLabel("point") },
+		func(widget.TableCellID, fyne.CanvasObject) {},
+	)
+	table.ShowHeaderRow = true
+	table.OnSelected = func(id widget.TableCellID) { table.selectRow(id.Row) }
+	table.OnUnselected = func(widget.TableCellID) { table.clearSelectedRow() }
+	table.Resize(fyne.NewSize(240, 120))
+	renderer := table.CreateRenderer()
+	renderer.Layout(table.Size())
+	return table
+}
+
+func tapResultTableAt(table *resultTable, position fyne.Position) {
+	event := &desktopdriver.MouseEvent{
+		PointEvent: fyne.PointEvent{Position: position},
+		Button:     desktopdriver.MouseButtonPrimary,
+	}
+	table.MouseDown(event)
+	table.Tapped(&fyne.PointEvent{Position: position})
+}
+
+func TestResultTableDoesNotOpenWhenSecondClickHitsHeaderOrBlankArea(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		next func(*resultTable) fyne.Position
+	}{
+		{
+			name: "header",
+			next: func(table *resultTable) fyne.Position {
+				return fyne.NewPos(10, table.headerSize.Height-1)
+			},
+		},
+		{
+			name: "blank area",
+			next: func(table *resultTable) fyne.Position {
+				return fyne.NewPos(10, table.headerSize.Height+table.cellSize.Height+1)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := newHitTestResultTable(t)
+			opened := false
+			table.onDoubleClick = func(int) { opened = true }
+			data := fyne.NewPos(10, table.headerSize.Height+table.cellSize.Height-1)
+
+			tapResultTableAt(table, data)
+			tapResultTableAt(table, tc.next(table))
+
+			if opened {
+				t.Fatalf("second click on %s opened the previously selected point", tc.name)
 			}
 		})
 	}
