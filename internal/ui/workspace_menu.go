@@ -38,8 +38,15 @@ func newWorkspaceMenu(d *Desktop) *workspaceMenu {
 	history := d.historyPanel()
 	updates := d.updates.panel()
 	var themes []*fyne.MenuItem
-	for _, mode := range []string{appearanceSystem, appearanceLight, appearanceDark} {
-		item := fyne.NewMenuItem(mode, func() {
+	systemItem := fyne.NewMenuItem(appearanceSystem, func() {
+		d.appearance.selector.SetSelected(appearanceSystem)
+		m.refresh(d)
+	})
+	m.themes[systemItem] = appearanceSystem
+	themes = append(themes, systemItem)
+	for _, id := range appearanceThemeIDs {
+		mode := id
+		item := fyne.NewMenuItem(appearancePalettes[mode].label, func() {
 			d.appearance.selector.SetSelected(mode)
 			m.refresh(d)
 		})

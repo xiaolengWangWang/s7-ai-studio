@@ -84,7 +84,8 @@ type Desktop struct {
 	meta                                                                                                     map[string]pointtable.Point
 	allowWrite                                                                                               *widget.Check
 	confirmation                                                                                             *dialog.ConfirmDialog
-	table                                                                                                    *widget.Table
+	pointControlDialog                                                                                         *pointControlDialog
+	table                                                                                                    *resultTable
 	rows                                                                                                     [][]string
 	packets                                                                                                  *widget.List
 	packetSelection                                                                                          int
@@ -219,6 +220,10 @@ func (d *Desktop) Shutdown() error {
 	return d.shutdownErr
 }
 func (d *Desktop) run(fn func(context.Context) error) {
+	d.runWithCompletion(fn, nil)
+}
+
+func (d *Desktop) runWithCompletion(fn func(context.Context) error, done func(error)) {
 	d.workerMu.Lock()
 	if d.stopped {
 		d.workerMu.Unlock()
@@ -230,7 +235,7 @@ func (d *Desktop) run(fn func(context.Context) error) {
 	d.updateControls()
 	go func() {
 		defer d.workers.Done()
-		e := fn(d.ctx)
+		err := fn(d.ctx)
 		fyne.Do(func() {
 			if d.ctx.Err() != nil {
 				return
@@ -238,8 +243,10 @@ func (d *Desktop) run(fn func(context.Context) error) {
 			d.busy--
 			d.refresh(d.controller.Snapshot())
 			d.updateControls()
-			if e != nil {
-				dialog.ShowError(e, d.win)
+			if done != nil {
+				done(err)
+			} else if err != nil {
+				dialog.ShowError(err, d.win)
 			}
 		})
 	}()
@@ -304,6 +311,7 @@ func (d *Desktop) updateControls() {
 	if d.menu != nil {
 		d.menu.refresh(d)
 	}
+	d.refreshPointControlDialog()
 	visible(d.activity, !idle || s.State == "connecting")
 	if d.activity.Visible() {
 		d.activity.Start()

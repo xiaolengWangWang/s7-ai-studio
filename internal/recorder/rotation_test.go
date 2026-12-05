@@ -111,6 +111,10 @@ func TestNearLimitLegacyUpgradeDoesNotExceed50MB(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Close starts background archiving of inactive volumes. Wait before the
+	// temporary directory is removed, especially on Windows where open files
+	// prevent TempDir cleanup.
+	waitForArchiveIdle(t, filepath.Dir(path))
 	files, err := r.Files()
 	if err != nil {
 		t.Fatal(err)

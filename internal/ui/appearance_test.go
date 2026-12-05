@@ -24,11 +24,14 @@ func TestAppearancePreservesPlatformThemeAndPreference(t *testing.T) {
 		if th.Font(fyne.TextStyle{}).Name() != th.Theme.Font(fyne.TextStyle{}).Name() {
 			t.Fatal("platform font lost")
 		}
-		if mode == appearanceDark && th.Color(theme.ColorNameBackground, theme.VariantLight) != softDarkPalette[theme.ColorNameBackground] {
-			t.Fatal("dark theme did not override light variant")
-		}
-		if mode == appearanceLight && th.Color(theme.ColorNameBackground, theme.VariantDark) != softLightPalette[theme.ColorNameBackground] {
-			t.Fatal("light theme did not override dark variant")
+		if mode != appearanceSystem {
+			palette := appearancePalettes[mode]
+			if th.Color(theme.ColorNameBackground, theme.VariantLight) != palette.light[theme.ColorNameBackground] {
+				t.Fatalf("%s did not apply its light variant", mode)
+			}
+			if th.Color(theme.ColorNameBackground, theme.VariantDark) != palette.dark[theme.ColorNameBackground] {
+				t.Fatalf("%s did not apply its dark variant", mode)
+			}
 		}
 	}
 }
@@ -40,10 +43,8 @@ func TestResultSummaryDistinguishesQuality(t *testing.T) {
 	}
 }
 
-func TestWorkspaceAppearanceSnapshots(t *testing.T) {
-	d, _ := desktop(t, "")
-	d.Window().Resize(fyne.NewSize(1180, 820))
-	d.Window().Canvas().Content().Resize(fyne.NewSize(1180, 820))
+func saveUISnapshot(t *testing.T, d *Desktop, name string) {
+	t.Helper()
 	dir := os.Getenv("S7_AI_SNAPSHOT")
 	if dir == "" {
 		dir = t.TempDir()
@@ -51,28 +52,36 @@ func TestWorkspaceAppearanceSnapshots(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ mode, name string }{{appearanceLight, "workspace-light"}, {appearanceDark, "workspace-dark"}} {
-		d.appearance.selector.SetSelected(tc.mode)
-		save := func(name string) {
-			t.Helper()
-			im := d.Window().Canvas().Capture()
-			if im.Bounds().Dx() < 800 || im.Bounds().Dy() < 600 {
-				t.Fatalf("snapshot too small: %v", im.Bounds())
-			}
-			f, err := os.Create(filepath.Join(dir, name+".png"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = png.Encode(f, im)
-			closeErr := f.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if closeErr != nil {
-				t.Fatal(closeErr)
-			}
-		}
-		save(tc.name)
+	im := d.Window().Canvas().Capture()
+	if im.Bounds().Dx() < 800 || im.Bounds().Dy() < 600 {
+		t.Fatalf("snapshot too small: %v", im.Bounds())
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = png.Encode(f, im)
+	closeErr := f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+}
+
+func TestWorkspaceAppearanceSnapshots(t *testing.T) {
+	d, _ := desktop(t, "")
+	d.Window().Resize(fyne.NewSize(1180, 820))
+	d.Window().Canvas().Content().Resize(fyne.NewSize(1180, 820))
+
+	// Capture every named palette on the runner's active OS variant. The unit
+	// tests separately validate both light and dark color maps for each theme.
+	d.appearance.selector.SetSelected(appearanceSystem)
+	saveUISnapshot(t, d, "workspace-system")
+	for _, id := range appearanceThemeIDs {
+		d.appearance.selector.SetSelected(id)
+		saveUISnapshot(t, d, "workspace-"+id)
 	}
 }
 
@@ -112,5 +121,69 @@ func TestSoftThemeSemanticContrast(t *testing.T) {
 				t.Errorf("%s on %s: %.2f < 4.5", pair[0], pair[1], ratio)
 			}
 		}
+	}
+}
+
+func TestAppearanceSupportsTenSoftPalettes(t *testing.T) {
+	if len(appearancePalettes) != 10 || len(appearanceThemeIDs) != 10 {
+		t.Fatalf("got %d palettes and %d ids, want exactly ten", len(appearancePalettes), len(appearanceThemeIDs))
+	}
+	seen := map[string]bool{}
+	for _, id := range appearanceThemeIDs {
+		palette, ok := appearancePalettes[id]
+		if !ok || palette.label == "" || seen[id] {
+			t.Fatalf("invalid or duplicate theme id %q", id)
+		}
+		seen[id] = true
+		if normalizeAppearance(id) != id {
+			t.Errorf("theme %q was not normalized", id)
+		}
+	}
+}
+
+func TestAppearanceMigratesLegacyPreferences(t *testing.T) {
+	for old, want := range map[string]string{
+		"浅色": appearanceCloudGray,
+		"深色": appearanceDeepSeaNight,
+		"跟随系统": appearanceSystem,
+	} {
+		if got := normalizeAppearance(old); got != want {
+			t.Errorf("normalizeAppearance(%q) = %q, want %q", old, got, want)
+		}
+	}
+}
+
+func TestAllSoftThemePalettesMeetSemanticContrast(t *testing.T) {
+	for id, palette := range appearancePalettes {
+		for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+			colors := palette.light
+			if variant == theme.VariantDark {
+				colors = palette.dark
+			}
+			for _, fg := range []fyne.ThemeColorName{theme.ColorNameForeground, theme.ColorNameSuccess, theme.ColorNameWarning, theme.ColorNameError, theme.ColorNameHyperlink, theme.ColorNamePlaceHolder} {
+				for _, bg := range []fyne.ThemeColorName{theme.ColorNameBackground, theme.ColorNameInputBackground, theme.ColorNameOverlayBackground, theme.ColorNameHeaderBackground, theme.ColorNameButton, theme.ColorNameSelection, theme.ColorNameMenuBackground, theme.ColorNameHover, theme.ColorNamePressed} {
+					if ratio := paletteContrast(colors[fg], colors[bg]); ratio < 4.5 {
+						t.Errorf("%s %v: %s on %s contrast %.2f < 4.5", id, variant, fg, bg, ratio)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestAppearanceMigratesAndPersistsStablePreference(t *testing.T) {
+	d, _ := desktop(t, "")
+	d.app.Preferences().SetString(appearanceKey, "浅色")
+	controls := newAppearanceControls(d.app)
+	if controls.selector.Selected != appearanceCloudGray || d.app.Preferences().String(appearanceKey) != appearanceCloudGray {
+		t.Fatalf("legacy preference not migrated: selected=%q stored=%q", controls.selector.Selected, d.app.Preferences().String(appearanceKey))
+	}
+	controls.selector.SetSelected(appearanceLavenderPurple)
+	if d.app.Preferences().String(appearanceKey) != appearanceLavenderPurple {
+		t.Fatalf("new theme preference not persisted: %q", d.app.Preferences().String(appearanceKey))
+	}
+	th, ok := d.app.Settings().Theme().(studioTheme)
+	if !ok || th.mode != appearanceLavenderPurple || th.Theme == nil {
+		t.Fatal("selected theme was not applied while retaining platform theme")
 	}
 }
