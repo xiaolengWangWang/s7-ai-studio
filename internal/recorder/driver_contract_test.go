@@ -45,8 +45,8 @@ func TestDriverConnectionContract(t *testing.T) {
 		t.Fatalf("read-only value %d, %v", got, err)
 	}
 	var queryOnly int
-	if err := ro.QueryRow("PRAGMA query_only").Scan(&queryOnly); err != nil || queryOnly != 1 {
-		t.Fatalf("query_only = %d, want 1, err=%v", queryOnly, err)
+	if err := ro.QueryRow("PRAGMA query_only").Scan(&queryOnly); err != nil || queryOnly != 0 {
+		t.Fatalf("query_only = %d, want 0; mode=ro enforces read-only while allowing VACUUM INTO, err=%v", queryOnly, err)
 	}
 	if _, err := ro.Exec("INSERT INTO contract VALUES (43)"); err == nil {
 		t.Fatal("read-only connection accepted write")

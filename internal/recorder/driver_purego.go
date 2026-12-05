@@ -21,7 +21,7 @@ func writeDSN(path string) string {
 // readDSN opens a strictly read-only connection and applies query_only to each
 // connection created by database/sql, not merely the first pooled connection.
 func readDSN(path string) string {
-	return fileURI(path) + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(ON)&_pragma=temp_store(MEMORY)"
+	return fileURI(path) + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)"
 }
 
 // isFull reports SQLite's database/page limit error.
