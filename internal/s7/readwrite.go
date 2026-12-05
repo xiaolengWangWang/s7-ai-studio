@@ -39,9 +39,8 @@ func (c *Client) Read(ctx context.Context, addresses []device.Address) ([]device
 	if len(addresses) < 1 || len(addresses) > 1024 {
 		return nil, fmt.Errorf("read requires 1..1024 addresses")
 	}
-	var parts []readPart
 	total := 0
-	for owner, a := range addresses {
+	for _, a := range addresses {
 		if e := a.Validate(); e != nil {
 			return nil, e
 		}
@@ -52,16 +51,23 @@ func (c *Client) Read(ctx context.Context, addresses []device.Address) ([]device
 		if total > 16<<20 {
 			return nil, fmt.Errorf("read exceeds 16 MiB result limit")
 		}
-		for _, part := range splitAddress(a, c.pduLength-19) {
-			part.owner = owner
-			parts = append(parts, part)
-		}
 	}
 	if e := c.lock(ctx); e != nil {
 		return nil, e
 	}
 	events := []device.Event{}
 	defer func() { c.finish(events) }()
+	pduLen := c.pduLength
+	if pduLen < 64 {
+		return nil, fmt.Errorf("invalid negotiated S7 PDU length %d", pduLen)
+	}
+	var parts []readPart
+	for owner, a := range addresses {
+		for _, part := range splitAddress(a, pduLen-19) {
+			part.owner = owner
+			parts = append(parts, part)
+		}
+	}
 	results := make([]device.ReadResult, len(addresses))
 	raws := make([][]byte, len(addresses))
 	remaining := make([]int, len(addresses))
@@ -73,7 +79,7 @@ func (c *Client) Read(ctx context.Context, addresses []device.Address) ([]device
 		raws[i] = make([]byte, a.ByteLength())
 	}
 	itemLimit := 20
-	if c.pduLength <= 240 && c.opts.SmallPDUReadItemLimit > 0 {
+	if pduLen <= 240 && c.opts.SmallPDUReadItemLimit > 0 {
 		itemLimit = min(itemLimit, c.opts.SmallPDUReadItemLimit)
 	}
 	for start := 0; start < len(parts); {
@@ -81,7 +87,7 @@ func (c *Client) Read(ctx context.Context, addresses []device.Address) ([]device
 		responseBytes := 14
 		for end < len(parts) && end-start < itemLimit {
 			n := parts[end].address.ByteLength()
-			if 12+12*(end-start+1) > c.pduLength || responseBytes+4+n+n%2 > c.pduLength {
+			if 12+12*(end-start+1) > pduLen || responseBytes+4+n+n%2 > pduLen {
 				break
 			}
 			responseBytes += 4 + n + n%2
@@ -174,13 +180,18 @@ func (c *Client) Write(ctx context.Context, a device.Address, v device.Value) (d
 		result.Error = e.Error()
 		return result, e
 	}
-	parts := splitAddress(a, c.pduLength-28)
 	if e = c.lock(ctx); e != nil {
 		result.Error = e.Error()
 		return result, e
 	}
 	events := []device.Event{}
 	defer func() { c.finish(events) }()
+	if c.pduLength < 64 {
+		e = fmt.Errorf("invalid negotiated S7 PDU length %d", c.pduLength)
+		result.Error = e.Error()
+		return result, e
+	}
+	parts := splitAddress(a, c.pduLength-28)
 	for index, part := range parts {
 		ref := c.nextRef()
 		req, e := encodeWrite(ref, part.address, raw[part.offset:part.offset+part.address.ByteLength()])
