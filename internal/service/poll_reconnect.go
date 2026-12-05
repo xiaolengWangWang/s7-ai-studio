@@ -53,7 +53,9 @@ func (c *Controller) recoverPolling(r *pollRecovery,generation uint64) {
 	c.snap.Reconnecting=true
 	c.logLocked(LogWarning,LogPolling,"轮询通讯中断，准备自动重连（仅恢复读取）","",device.Event{})
 	c.mu.Unlock()
+	resumed:=false
 	defer func(){
+		if resumed { return }
 		c.mu.Lock()
 		if c.pollRecovery==r && c.snap.Reconnecting {
 			c.cancelRecoveryLocked()
@@ -77,6 +79,7 @@ func (c *Controller) recoverPolling(r *pollRecovery,generation uint64) {
 			continue
 		}
 		if err:=c.startPolling(r.ctx,r.points,r.interval,r);err!=nil { return }
+		resumed=true
 		c.mu.Lock()
 		if c.pollRecovery==r { c.logLocked(LogInfo,LogPolling,"自动重连成功，已恢复只读轮询","",device.Event{}) }
 		c.mu.Unlock()

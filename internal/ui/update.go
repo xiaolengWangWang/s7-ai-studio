@@ -70,7 +70,7 @@ func (u *updateView) ready() bool {
 	_, checked := u.release.Checksum(a.Name)
 	return !u.pending && !u.restarting && u.d.busy == 0 && u.d.canUpdateWorkspace() && u.canInstall() &&
 		update.Newer(u.release.Version(), u.current) && ok && checked && a.URL != "" &&
-		s.State != "connected" && s.State != "connecting" && s.State != "closed" && s.DemoTarget == ""
+		s.State != "connected" && s.State != "connecting" && s.State != "closed" && !s.Reconnecting && s.DemoTarget == ""
 }
 
 func (u *updateView) refresh() {

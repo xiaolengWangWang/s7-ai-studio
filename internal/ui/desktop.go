@@ -270,7 +270,7 @@ func (d *Desktop) updateControls() {
 	s := d.snapshot
 	ready := s.State == "connected"
 	idle := d.busy == 0 && !d.updates.restarting
-	enable(d.connectBtn, idle)
+	enable(d.connectBtn, idle && !s.Reconnecting)
 	enable(d.disconnectBtn, s.State == "connecting" || ready || s.State == "error" || s.Reconnecting)
 	enable(d.diagnosticsBtn, ready && idle)
 	visible(d.demoBtn, s.DemoTarget == "")

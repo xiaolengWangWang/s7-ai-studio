@@ -55,3 +55,15 @@ func TestManualDisconnectCancelsReconnect(t *testing.T){
 	time.Sleep(1200*time.Millisecond)
 	if s:=c.Snapshot();s.State!="disconnected"||s.Reconnecting||calls.Load()!=1{t.Fatalf("reconnect after manual disconnect: %+v",s)}
 }
+
+func TestStopPollingCancelsReconnect(t *testing.T){
+	var calls atomic.Int32
+	c:=newController(t,Options{Dial:func(context.Context,string,s7.Options)(device.Driver,error){calls.Add(1);return &reconnectDriver{fail:true},nil}})
+	connect(t,c,"127.0.0.1:102")
+	c.SetAutoReconnect(true)
+	if err:=c.StartPolling(context.Background(),[]Point{point},100*time.Millisecond);err!=nil{t.Fatal(err)}
+	until(t,func()bool{return c.Snapshot().Reconnecting})
+	c.StopPolling()
+	time.Sleep(1200*time.Millisecond)
+	if s:=c.Snapshot();s.Reconnecting||s.Polling||calls.Load()!=1{t.Fatalf("stopped poll attempted recovery: %+v",s)}
+}

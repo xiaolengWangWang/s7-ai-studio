@@ -52,7 +52,7 @@ func (d *Desktop) storeProfiles(profiles []savedConnection) error {
 }
 func (d *Desktop) applyProfile(p savedConnection) error {
 	s:=d.controller.Snapshot()
-	if d.busy!=0 || s.State=="connected" || s.State=="connecting" || s.DemoTarget!="" {
+	if d.busy!=0 || s.State=="connected" || s.State=="connecting" || s.Reconnecting || s.DemoTarget!="" {
 		return fmt.Errorf("请先断开当前设备并停止演示")
 	}
 	cfg:=p.Config
