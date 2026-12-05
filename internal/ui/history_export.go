@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"path/filepath"
 	"s7-ai-studio/internal/device"
 	"s7-ai-studio/internal/recorder"
 	"strings"
@@ -100,6 +101,33 @@ func (d *Desktop) saveHistoryExport(content string) {
 	}, d.win)
 	save.SetFileName("故障会话.txt")
 	save.SetFilter(storage.NewExtensionFileFilter([]string{".txt"}))
+	save.SetConfirmText("导出")
+	save.Show()
+}
+
+
+func (d *Desktop) saveAIDiagnostic(databasePath string) {
+	save := dialog.NewFileSave(func(w fyne.URIWriteCloser, err error) {
+		if err != nil { dialog.ShowError(err, d.win); return }
+		if w == nil { return }
+		d.workerMu.Lock()
+		if d.stopped { d.workerMu.Unlock(); _ = w.Close(); return }
+		d.workers.Add(1)
+		d.workerMu.Unlock()
+		go func() {
+			defer d.workers.Done()
+			data, writeErr := recorder.AIDiagnosticJSON(databasePath)
+			if writeErr == nil { _, writeErr = w.Write(data) }
+			closeErr := w.Close()
+			if writeErr == nil { writeErr = closeErr }
+			if writeErr != nil {
+				fyne.Do(func() { if d.ctx.Err() == nil { dialog.ShowError(writeErr, d.win) } })
+			}
+		}()
+	}, d.win)
+	base := strings.TrimSuffix(filepath.Base(databasePath), filepath.Ext(databasePath))
+	save.SetFileName(base + ".ai.json")
+	save.SetFilter(storage.NewExtensionFileFilter([]string{".json"}))
 	save.SetConfirmText("导出")
 	save.Show()
 }

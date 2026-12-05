@@ -25,7 +25,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 	status := widget.NewLabel("点击“刷新文件”查看已归档的报文。")
 	detail := widget.NewLabel("");detail.Selectable = true;detail.TextStyle = fyne.TextStyle{Monospace: true}
 	copyDetail := widget.NewButton("复制详情", func() { d.app.Clipboard().SetContent(detail.Text) });copyDetail.Disable()
-	var showEvents, exportSession, historyTrend *widget.Button
+	var showEvents, exportSession, historyTrend, exportAI *widget.Button
 	var packets []device.Event
 	var archived []recorder.Session
 	paths := make(map[string]string)
@@ -46,7 +46,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 			return func() {archived = result;options := make([]string, len(result));for i, s := range result {options[i] = fmt.Sprintf("%s · %s · #%d", s.Start.Local().Format("01-02 15:04:05"), s.Target, s.ID)};sessions.SetOptions(options);status.SetText(fmt.Sprintf("显示 %d 个会话，最多 %d 个。", len(result), historySessionLimit))}, err
 		})
 	}
-	files.OnChanged = loadSessions
+	files.OnChanged = func(name string) { loadSessions(name); if paths[name] != "" { exportAI.Enable() } else { exportAI.Disable() } }
 	showEvents = widget.NewButton("会话日志", func() {
 		index := sessions.SelectedIndex();if index < 0 || index >= len(archived) {return}
 		file, s := paths[files.Selected], archived[index]
@@ -85,6 +85,8 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 		})
 	})
 	historyTrend.Disable()
+	exportAI = widget.NewButton("AI诊断包", func() { if file := paths[files.Selected]; file != "" { d.saveAIDiagnostic(file) } })
+	exportAI.Disable()
 	sessions.OnChanged = func(name string) {
 		clearPackets();index := sessions.SelectedIndex();if name == "" || index < 0 || index >= len(archived) {return}
 		file, s := paths[files.Selected], archived[index];showEvents.Enable();exportSession.Enable();historyTrend.Enable()
@@ -103,7 +105,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 		})
 	})
 	top := container.NewBorder(nil, nil, refresh, copyDetail, files)
-	top=container.NewVBox(top,container.NewBorder(nil,nil,nil,container.NewHBox(showEvents,exportSession,historyTrend),sessions),status)
+	top=container.NewVBox(top,container.NewBorder(nil,nil,nil,container.NewHBox(showEvents,exportSession,historyTrend,exportAI),sessions),status)
 	split := container.NewHSplit(list, container.NewScroll(detail));split.Offset = .42
 	return container.NewBorder(top, nil, nil, nil, split)
 }

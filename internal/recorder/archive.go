@@ -266,6 +266,9 @@ func writeAIDiagnostic(path string) error {
 	return os.Rename(tmpPath,destination)
 }
 
+// AIDiagnosticJSON returns the bounded local evidence package for preview or manual export.
+func AIDiagnosticJSON(databasePath string) ([]byte, error) { return buildAIDiagnostic(databasePath) }
+
 // ExportAIDiagnostic creates a local JSON evidence package; it never uploads data.
 func ExportAIDiagnostic(databasePath,destination string) error {
 	data,err:=buildAIDiagnostic(databasePath);if err!=nil{return err}

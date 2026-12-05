@@ -254,6 +254,8 @@ func (r *Recorder) reader() *sql.DB {
 
 // PoolStats exposes pool pressure for the diagnostics panel.
 func (r *Recorder) PoolStats() (write, read sql.DBStats) {
+	r.dbMu.RLock()
+	defer r.dbMu.RUnlock()
 	if r.db != nil { write = r.db.Stats() }
 	if db := r.reader(); db != nil { read = db.Stats() }
 	return write, read
