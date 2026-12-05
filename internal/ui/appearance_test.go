@@ -43,10 +43,8 @@ func TestResultSummaryDistinguishesQuality(t *testing.T) {
 	}
 }
 
-func TestWorkspaceAppearanceSnapshots(t *testing.T) {
-	d, _ := desktop(t, "")
-	d.Window().Resize(fyne.NewSize(1180, 820))
-	d.Window().Canvas().Content().Resize(fyne.NewSize(1180, 820))
+func saveUISnapshot(t *testing.T, d *Desktop, name string) {
+	t.Helper()
 	dir := os.Getenv("S7_AI_SNAPSHOT")
 	if dir == "" {
 		dir = t.TempDir()
@@ -54,28 +52,36 @@ func TestWorkspaceAppearanceSnapshots(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ mode, name string }{{appearanceLight, "workspace-light"}, {appearanceDark, "workspace-dark"}} {
-		d.appearance.selector.SetSelected(tc.mode)
-		save := func(name string) {
-			t.Helper()
-			im := d.Window().Canvas().Capture()
-			if im.Bounds().Dx() < 800 || im.Bounds().Dy() < 600 {
-				t.Fatalf("snapshot too small: %v", im.Bounds())
-			}
-			f, err := os.Create(filepath.Join(dir, name+".png"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = png.Encode(f, im)
-			closeErr := f.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if closeErr != nil {
-				t.Fatal(closeErr)
-			}
-		}
-		save(tc.name)
+	im := d.Window().Canvas().Capture()
+	if im.Bounds().Dx() < 800 || im.Bounds().Dy() < 600 {
+		t.Fatalf("snapshot too small: %v", im.Bounds())
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = png.Encode(f, im)
+	closeErr := f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+}
+
+func TestWorkspaceAppearanceSnapshots(t *testing.T) {
+	d, _ := desktop(t, "")
+	d.Window().Resize(fyne.NewSize(1180, 820))
+	d.Window().Canvas().Content().Resize(fyne.NewSize(1180, 820))
+
+	// Capture every named palette on the runner's active OS variant. The unit
+	// tests separately validate both light and dark color maps for each theme.
+	d.appearance.selector.SetSelected(appearanceSystem)
+	saveUISnapshot(t, d, "workspace-system")
+	for _, id := range appearanceThemeIDs {
+		d.appearance.selector.SetSelected(id)
+		saveUISnapshot(t, d, "workspace-"+id)
 	}
 }
 

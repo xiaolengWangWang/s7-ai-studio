@@ -137,3 +137,11 @@ func TestPointControlDialogDefaultsToReadOnly(t *testing.T) {
 		t.Fatal("point control must start with an empty target and write permission disabled")
 	}
 }
+
+
+func TestPointControlDialogSnapshot(t *testing.T) {
+	d, _, _ := openPointControlDialogForTest(t)
+	d.Window().Resize(fyne.NewSize(1180, 820))
+	d.Window().Canvas().Content().Resize(fyne.NewSize(1180, 820))
+	saveUISnapshot(t, d, "point-control-dialog")
+}
