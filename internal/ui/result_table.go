@@ -74,6 +74,10 @@ func newResultTable(length func() (rows int, cols int), create func() fyne.Canva
 func (t *resultTable) MouseDown(event *desktopdriver.MouseEvent) {
 	t.pendingDouble = false
 	if event.Button != desktopdriver.MouseButtonPrimary {
+		// A secondary click must break the primary-button double-click sequence;
+		// otherwise a later primary click can accidentally open the prior row.
+		t.tracker.hasLast = false
+		t.tracker.clearSelection()
 		t.Table.MouseDown(event)
 		return
 	}
