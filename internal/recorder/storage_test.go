@@ -172,7 +172,7 @@ func TestLegacyDatabaseMigratesWithoutChangingPlainPayloads(t *testing.T) {
 	if _, err := db.Exec(legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO sessions VALUES(1,1,NULL,'MODBUS_TCP','legacy',1);
+	if _, err := db.Exec(`INSERT INTO sessions(id,session_uid,started_at,ended_at,protocol,target,window) VALUES(1,'legacy-1',1,NULL,'MODBUS_TCP','legacy',1);
 		INSERT INTO events(session_id,time,kind,detail,analysis) VALUES(1,1,'READ_FAIL','旧说明','旧分析')`); err != nil {
 		t.Fatal(err)
 	}
