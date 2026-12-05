@@ -102,8 +102,8 @@ func TestBatchKeepsInterleavedSessionsAcrossRotation(t *testing.T) {
 		batch[i] = item{id, device.Event{Time: time.Unix(0, 0), RequestID: uint64(i + 1),
 			Dir: device.DirTX, Protocol: device.ProtocolModbusTCP, Status: device.StatusSent, Raw: []byte{1, 3}}}
 	}
-	if err := r.insert(batch); err != nil {
-		t.Fatal(err)
+	if committed, err := r.insert(batch); err != nil || committed != len(batch) {
+		t.Fatalf("insert committed %d/%d records: %v", committed, len(batch), err)
 	}
 	for _, tc := range []struct {
 		id   int64
