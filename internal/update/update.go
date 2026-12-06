@@ -303,7 +303,10 @@ func CacheDir() string {
 // 最多 tries 次。dir 里已有校验通过的同名文件时直接用。progress 不在界面线程调用，total 未知时为 0。
 func Download(ctx context.Context, a Asset, sum, dir string, progress func(done, total int64)) (string, error) {
 	sum = strings.ToLower(sum)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if decoded, err := hex.DecodeString(sum); err != nil || len(decoded) != sha256.Size {
+		return "", errors.New("更新包缺少有效 SHA-256")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	final := filepath.Join(dir, filepath.Base(a.Name))
