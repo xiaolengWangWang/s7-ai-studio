@@ -241,6 +241,7 @@ func openDatabase(path string) (*sql.DB, error) {
 		err = migrate(db)
 	}
 	if err == nil { err = createViews(db) }
+	if err == nil && isV16Volume(path) { _, err = db.Exec(s7DetailsSchema) }
 	if err == nil {
 		_, err = db.Exec("PRAGMA journal_size_limit = 0")
 	}
@@ -633,9 +634,12 @@ func (r *Recorder) insertBatch(batch []item) error {
 		res, err := st.Exec(it.session, p.Time.UnixMicro(), p.RequestID, string(p.Dir), string(p.Protocol), legacy.Slave, legacy.TxID,
 			legacy.Function, legacy.Address, legacy.Count, string(p.Status), rttValue, p.Error, p.ConnectionID, codec, p.Operation, meta)
 		if err != nil { return err }
+		id, err := res.LastInsertId(); if err != nil { return err }
 		if p.Raw != nil {
-			id, err := res.LastInsertId(); if err != nil { return err }
 			if _, err := payloadSt.Exec(id, raw); err != nil { return err }
+		}
+		if isV16Volume(r.path) && p.Protocol == device.ProtocolS7TCP {
+			if err := insertS7Details(tx, id, p); err != nil { return err }
 		}
 	}
 	return tx.Commit()
