@@ -206,6 +206,9 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 var errSizeLimit = errors.New("报文数据库超过 50 MB 页数上限")
 
 func openDatabase(path string) (*sql.DB, error) {
+	if isV16Volume(path) {
+		if err:=preflightS7Volume(path);err!=nil{return nil,err}
+	}
 	db, err := sql.Open(driverName, writeDSN(path))
 	if err != nil {
 		return nil, err
