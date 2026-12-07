@@ -22,8 +22,8 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Linux 下 Fyne 需要的 OpenGL / X11 / Wayland 头文件
@@ -47,7 +47,7 @@ jobs:
           go test -tags ci -count=1 -timeout 15m ./...
       - name: 上传 Windows 界面截图
         if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-snapshots
           path: ${{ runner.temp }}/snapshots
@@ -58,7 +58,7 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1
       - name: 上传 Windows GUI 安装包与校验文件
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-gui-package
           path: |
@@ -72,8 +72,8 @@ jobs:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Download pinned Windows 7-compatible Go SDK
@@ -103,7 +103,7 @@ jobs:
           if (-not $version) { throw 'Cannot determine release version' }
           powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version $version -Windows7 -GoExecutable "$env:WIN7_GO"
       - name: Upload Windows 7 compatibility package and checksums
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows7-gui-package
           path: |

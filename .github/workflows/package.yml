@@ -22,8 +22,8 @@ jobs:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Check the release version
@@ -38,7 +38,7 @@ jobs:
         if: runner.os == 'macOS'
         run: sh build/macos.sh
       - name: Upload manual build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: installers-${{ runner.os }}
           path: |
