@@ -43,7 +43,7 @@ jobs:
       EXPECTED_SHA256: ${{ inputs.sha256 }}
       WINDOWS7_SHA256: ${{ inputs.windows7_sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Validate inputs, successful main CI, tag and draft release
