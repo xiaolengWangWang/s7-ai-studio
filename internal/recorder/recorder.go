@@ -185,9 +185,10 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 		}
 	}
 	r.db, r.readDB, err = openDatabasePools(r.path)
-	if errors.Is(err, errSizeLimit) || isFull(err) {
+	if errors.Is(err, errSizeLimit) || isFull(err) || (daily && isV16Volume(r.path) && errors.Is(err,ErrS7VolumeFormat)) {
 		// Schema upgrades may need more pages than the archive has left.
 		// Preserve its rows and initialize a successor under the same limit.
+		// A malformed or interrupted v1.6 volume is also preserved, never migrated.
 		if r.path, err = r.reserveFile(); err == nil {
 			r.db, r.readDB, err = openDatabasePools(r.path)
 		}
