@@ -151,6 +151,16 @@ func OpenDaily(dir string) (*Recorder, error) {
 	return open(filepath.Join(dir, "packets.sqlite3"), true, 4096)
 }
 
+// OpenV16Daily keeps new production recordings in a distinct file family.
+// Older packets-*.sqlite3 files are not enumerated, rotated, or migrated.
+// Explicit legacy Open/OpenDaily remain for existing tools and tests.
+func OpenV16Daily(dir string) (*Recorder, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return open(filepath.Join(dir, "s7-v1600.sqlite3"), true, 4096)
+}
+
 func open(path string, daily bool, buffer int) (*Recorder, error) {
 	r := &Recorder{root: path, path: path, daily: daily, sessions: make(map[int64]sessionRecord), ch: make(chan item, buffer), done: make(chan struct{})}
 	files, err := r.Files()

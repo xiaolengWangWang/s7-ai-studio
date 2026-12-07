@@ -199,7 +199,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, dial dial
 	var recording *recorder.Recorder
 	var session int64
 	if *recordDir != "" {
-		recording, err = recorder.OpenDaily(*recordDir)
+		recording, err = recorder.OpenV16Daily(*recordDir)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
