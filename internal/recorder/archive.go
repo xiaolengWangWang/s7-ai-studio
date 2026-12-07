@@ -154,6 +154,22 @@ func aiDiagnosticPath(path string) string {
 	return strings.TrimSuffix(path,filepath.Ext(path))+".ai.json"
 }
 
+// An unsupported or partially initialized S7 volume remains on disk. Check
+// before creating an archive marker, and before any maintenance opens a writer.
+func (r *Recorder) scheduleArchive(path string) {
+	if isV16Volume(path) {
+		if err := preflightS7Volume(path, false); err != nil {
+			if !errors.Is(err, ErrS7VolumeFormat) {
+				r.recordMaintenanceError(fmt.Errorf("检查待归档分卷 %s 失败：%w", path, err))
+			}
+			return
+		}
+	}
+	if err := markArchiveInProgress(path); err == nil {
+		go r.archiveAndPruneAsync(path)
+	}
+}
+
 func (r *Recorder) archiveAndPruneAsync(path string) {
 	if path==""{return}
 	defer os.Remove(archiveMarkerPath(path))
@@ -195,7 +211,16 @@ func (r *Recorder) pruneArchives() error {
 	for _,entry:=range entries{
 		if entry.IsDir()||!strings.HasSuffix(entry.Name(),".gz"){continue}
 		path:=filepath.Join(filepath.Dir(r.root),entry.Name())
-		index,ok:=r.fileIndex(path);if ok{files=append(files,archive{path,index})}
+		index,ok:=r.fileIndex(path);if !ok{continue}
+		if isV16Volume(path) {
+			plain := strings.TrimSuffix(path, ".gz")
+			// A rejected source may already have a companion archive. Keep
+			// both files out of retention until the source can be validated.
+			if err := preflightS7Volume(plain, false); err != nil && !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+		}
+		files=append(files,archive{path,index})
 	}
 	slices.SortFunc(files,func(a,b archive)int{if a.index<b.index{return -1};if a.index>b.index{return 1};return 0})
 	for len(files)>10{

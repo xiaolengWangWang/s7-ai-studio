@@ -197,11 +197,13 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 		return e
 	}
 	a := aa[0]
+	if a.Area==device.AreaI {return errors.New("输入区 I/PE 不支持写入")}
 	v, e := device.ParseValue(a, req.Value)
 	if e != nil {
 		return e
 	}
-	want, _ := device.EncodeValue(a, v)
+	want, e := device.EncodeValue(a, v)
+	if e!=nil{return e}
 	c.mu.Lock()
 	if c.s == s && !c.closed {
 		s.lastWrite, s.lastRead = device.Event{}, device.Event{}
@@ -210,6 +212,7 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 		c.snap.Revision++
 	}
 	c.mu.Unlock()
+	if e:=ctx.Err();e!=nil{return e}
 	result, e := s.d.Write(ctx, a, v)
 	readback := "无法确认"
 	var rr []device.ReadResult

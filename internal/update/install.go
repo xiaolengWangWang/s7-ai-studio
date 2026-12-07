@@ -21,21 +21,31 @@ const (
 // installZip 用 Windows 绿色版 zip 替换 dir 里的程序文件。zip 里是一个顶层目录
 // S7AIStudio-x.y.z-Windows-x64/，下面是 exe 和说明。Windows 不能覆盖正在运行的 exe，
 // 但可以改名：旧文件改名为 *.old，新文件放到原位置，任何一步失败都把已改名的文件改回来。
+const installLockName = ".update-install-lock"
+
+// Keep the reservation after an incomplete rollback. A subsequent installer
+// or startup cleanup must not destroy evidence of an interrupted update.
+func acquireInstallLock(dir string)(func(),error){
+	lock:=filepath.Join(dir,installLockName)
+	if err:=os.Mkdir(lock,0700);err!=nil{return nil,fmt.Errorf("安装目录被占用或等待恢复: %w",err)}
+	return func(){_ = os.Remove(lock)},nil
+}
+
 func installZip(pkg, dir string) (string, error) {
+	release,err:=acquireInstallLock(dir)
+	if err!=nil{return "",err}
+	needsRecovery:=false
+	defer func(){if !needsRecovery{release()}}()
 	z, err := zip.OpenReader(pkg)
 	if err != nil {
 		return "", fmt.Errorf("安装包不是 zip：%w", err)
 	}
 	defer z.Close()
 
-	stage := filepath.Join(dir, stageDir)
-	if err := os.RemoveAll(stage); err != nil {
-		return "", err
-	}
-	if err := os.Mkdir(stage, 0o755); err != nil {
-		return "", fmt.Errorf("程序目录不能写入（%w），请手动下载解压", err)
-	}
-	defer os.RemoveAll(stage)
+	stage,err:=os.MkdirTemp(dir,stageDir+"-")
+	if err!=nil{return "",fmt.Errorf("程序目录不能写入: %w",err)}
+	defer func(){if !needsRecovery{_ = os.RemoveAll(stage)}}()
+
 
 	// Current release packages contain only these flat regular files. Apply
 	// the same policy on every host, including Windows path semantics.
@@ -94,11 +104,13 @@ func installZip(pkg, dir string) (string, error) {
 		for i := len(done) - 1; i >= 0; i-- {
 			m := done[i]
 			if err := os.Remove(m.target); err != nil && !os.IsNotExist(err) {
+				needsRecovery=true
 				cause = errors.Join(cause, fmt.Errorf("回滚删除 %s：%w", m.target, err))
 				continue
 			}
 			if m.old != "" {
 				if err := os.Rename(m.old, m.target); err != nil {
+					needsRecovery=true
 					cause = errors.Join(cause, fmt.Errorf("回滚恢复 %s（备份保留在 %s）：%w", m.target, m.old, err))
 				}
 			}
@@ -111,14 +123,12 @@ func installZip(pkg, dir string) (string, error) {
 			return "", rollback(err)
 		}
 		m := moved{target: target}
+		if _,err:=os.Lstat(target+oldSuffix);err==nil{return "",rollback(fmt.Errorf("存在待恢复备份: %s",target+oldSuffix))}else if !os.IsNotExist(err){return "",rollback(err)}
 		if info, err := os.Lstat(target); err == nil {
 			if !info.Mode().IsRegular() {
 				return "", rollback(fmt.Errorf("安装目标不是普通文件：%s", rel))
 			}
 			m.old = target + oldSuffix
-			if err := os.Remove(m.old); err != nil && !os.IsNotExist(err) {
-				return "", rollback(fmt.Errorf("无法清理旧备份 %s：%w", m.old, err))
-			}
 			if err := os.Rename(target, m.old); err != nil {
 				return "", rollback(fmt.Errorf("不能替换 %s（%w），请关掉占用它的程序后再试，或手动下载", rel, err))
 			}
@@ -155,7 +165,8 @@ func extract(f *zip.File, dst string) error {
 
 // cleanupDir only removes backups of files shipped in the Windows package.
 func cleanupDir(dir string) error {
-	errs := os.RemoveAll(filepath.Join(dir, stageDir))
+	release,err:=acquireInstallLock(dir);if err!=nil{return err};defer release()
+	var errs error
 	for _, name := range []string{mainExe, "README.txt", "VERSION.txt"} {
 		target := filepath.Join(dir, name)
 		backup := target + oldSuffix

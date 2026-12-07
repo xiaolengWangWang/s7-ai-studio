@@ -151,6 +151,16 @@ func OpenDaily(dir string) (*Recorder, error) {
 	return open(filepath.Join(dir, "packets.sqlite3"), true, 4096)
 }
 
+// OpenV16Daily keeps new production recordings in a distinct file family.
+// Older packets-*.sqlite3 files are not enumerated, rotated, or migrated.
+// Explicit legacy Open/OpenDaily remain for existing tools and tests.
+func OpenV16Daily(dir string) (*Recorder, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return open(filepath.Join(dir, "s7-v1600.sqlite3"), true, 4096)
+}
+
 func open(path string, daily bool, buffer int) (*Recorder, error) {
 	r := &Recorder{root: path, path: path, daily: daily, sessions: make(map[int64]sessionRecord), ch: make(chan item, buffer), done: make(chan struct{})}
 	files, err := r.Files()
@@ -175,9 +185,10 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 		}
 	}
 	r.db, r.readDB, err = openDatabasePools(r.path)
-	if errors.Is(err, errSizeLimit) || isFull(err) {
+	if errors.Is(err, errSizeLimit) || isFull(err) || (daily && isV16Volume(r.path) && errors.Is(err,ErrS7VolumeFormat)) {
 		// Schema upgrades may need more pages than the archive has left.
 		// Preserve its rows and initialize a successor under the same limit.
+		// A malformed or interrupted v1.6 volume is also preserved, never migrated.
 		if r.path, err = r.reserveFile(); err == nil {
 			r.db, r.readDB, err = openDatabasePools(r.path)
 		}
@@ -196,6 +207,9 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 var errSizeLimit = errors.New("报文数据库超过 50 MB 页数上限")
 
 func openDatabase(path string) (*sql.DB, error) {
+	if isV16Volume(path) {
+		if err:=preflightS7Volume(path, true);err!=nil{return nil,err}
+	}
 	db, err := sql.Open(driverName, writeDSN(path))
 	if err != nil {
 		return nil, err
@@ -231,6 +245,7 @@ func openDatabase(path string) (*sql.DB, error) {
 		err = migrate(db)
 	}
 	if err == nil { err = createViews(db) }
+	if err == nil && isV16Volume(path) { _, err = db.Exec(s7DetailsSchema) }
 	if err == nil {
 		_, err = db.Exec("PRAGMA journal_size_limit = 0")
 	}
@@ -623,9 +638,12 @@ func (r *Recorder) insertBatch(batch []item) error {
 		res, err := st.Exec(it.session, p.Time.UnixMicro(), p.RequestID, string(p.Dir), string(p.Protocol), legacy.Slave, legacy.TxID,
 			legacy.Function, legacy.Address, legacy.Count, string(p.Status), rttValue, p.Error, p.ConnectionID, codec, p.Operation, meta)
 		if err != nil { return err }
+		id, err := res.LastInsertId(); if err != nil { return err }
 		if p.Raw != nil {
-			id, err := res.LastInsertId(); if err != nil { return err }
 			if _, err := payloadSt.Exec(id, raw); err != nil { return err }
+		}
+		if isV16Volume(r.path) && p.Protocol == device.ProtocolS7TCP {
+			if err := insertS7Details(tx, id, p); err != nil { return err }
 		}
 	}
 	return tx.Commit()

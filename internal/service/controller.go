@@ -88,7 +88,7 @@ func New(o Options) *Controller {
 	if o.RecordDir == "" {
 		e = fmt.Errorf("无法确定记录目录")
 	} else {
-		c.rec, e = recorder.OpenDaily(o.RecordDir)
+		c.rec, e = recorder.OpenV16Daily(o.RecordDir)
 	}
 	if e != nil {
 		c.recordErrorLocked(e)

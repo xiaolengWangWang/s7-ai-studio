@@ -121,9 +121,7 @@ func (r *Recorder) archiveInactiveVolumes() {
 	if err != nil || len(files) < 2 { return }
 	for _, path := range files[:len(files)-1] {
 		if strings.HasSuffix(path, ".gz") { continue }
-		if err := markArchiveInProgress(path); err == nil {
-			go r.archiveAndPruneAsync(path)
-		}
+		r.scheduleArchive(path)
 	}
 }
 
@@ -295,9 +293,7 @@ func (r *Recorder) rotateLocked() error {
 	}
 	if closeErr == nil && checkpointOK && activeRecorderCount(r.root) == 1 {
 		// Do not compress a volume while another Recorder can still be writing it.
-		if err := markArchiveInProgress(oldPath); err == nil {
-			go r.archiveAndPruneAsync(oldPath)
-		}
+		r.scheduleArchive(oldPath)
 	}
 	return closeErr
 }

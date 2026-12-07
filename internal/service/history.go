@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"s7-ai-studio/internal/device"
 	"s7-ai-studio/internal/recorder"
@@ -46,4 +47,9 @@ func (c *Controller) checkHistoryFile(file string) error {
 		return errors.New("未找到选中的记录文件，请刷新列表")
 	}
 	return nil
+}
+
+func (c *Controller) HistoryS7Packets(ctx context.Context, file string, filter recorder.S7PacketFilter) ([]recorder.S7PacketMatch,error) {
+	if err:=c.checkHistoryFile(file);err!=nil{return nil,err}
+	return recorder.QueryS7PacketsFile(ctx,file,filter)
 }
