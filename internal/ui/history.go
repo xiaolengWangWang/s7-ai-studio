@@ -7,6 +7,7 @@ import (
 	"s7-ai-studio/internal/device"
 	"s7-ai-studio/internal/recorder"
 	"strings"
+	"strconv"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -25,7 +26,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 	status := widget.NewLabel("点击“刷新文件”查看已归档的报文。")
 	detail := widget.NewLabel("");detail.Selectable = true;detail.TextStyle = fyne.TextStyle{Monospace: true}
 	copyDetail := widget.NewButton("复制详情", func() { d.app.Clipboard().SetContent(detail.Text) });copyDetail.Disable()
-	var showEvents, exportSession, historyTrend, exportAI *widget.Button
+	var showEvents, exportSession, historyTrend, exportAI, protocolSearch *widget.Button
 	var packets []device.Event
 	var archived []recorder.Session
 	paths := make(map[string]string)
@@ -33,7 +34,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 		p := packets[id];object.(*widget.Label).SetText(fmt.Sprintf("%s %s #%d %s %s",p.Time.Local().Format("15:04:05.000"), p.Dir, p.RequestID, packetOperation(p.Operation), p.Status))
 	})
 	list.OnSelected = func(id widget.ListItemID) {if id >= 0 && id < len(packets) {detail.SetText(packetText(packets[id]));copyDetail.Enable()}}
-	clearPackets := func() {showEvents.Disable();exportSession.Disable();historyTrend.Disable();list.UnselectAll();packets = nil;list.Refresh();detail.SetText("");copyDetail.Disable()}
+	clearPackets := func() {showEvents.Disable();exportSession.Disable();historyTrend.Disable();protocolSearch.Disable();list.UnselectAll();packets = nil;list.Refresh();detail.SetText("");copyDetail.Disable()}
 	var query uint64
 	load := func(message string, work func() (func(), error)) {
 		query++;id := query;status.SetText(message)
@@ -87,9 +88,47 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 	historyTrend.Disable()
 	exportAI = widget.NewButton("AI诊断包", func() { if file := paths[files.Selected]; file != "" { d.saveAIDiagnostic(file) } })
 	exportAI.Disable()
+	protocolSearch = widget.NewButton("S7筛选…",func(){
+		index:=sessions.SelectedIndex()
+		if index<0||index>=len(archived){return}
+		file,session:=paths[files.Selected],archived[index]
+		area:=widget.NewSelect([]string{"DB","M","I","Q"},nil)
+		area.PlaceHolder="全部区域"
+		db:=widget.NewEntry();db.SetPlaceHolder("可选，例如 1")
+		offset:=widget.NewEntry();offset.SetPlaceHolder("可选，例如 520")
+		ref:=widget.NewEntry();ref.SetPlaceHolder("可选，十进制 PDU 引用")
+		dialog.ShowForm("S7 专属报文查询","查询","取消",[]*widget.FormItem{
+			widget.NewFormItem("区域",area),widget.NewFormItem("DB 编号",db),
+			widget.NewFormItem("字节偏移",offset),widget.NewFormItem("PDU 引用",ref),
+		},func(ok bool){
+			if !ok{return}
+			f:=recorder.S7PacketFilter{SessionID:session.ID,Area:area.Selected,Limit:500}
+			parse:=func(input string,bits int)(uint64,error){return strconv.ParseUint(strings.TrimSpace(input),10,bits)}
+			if strings.TrimSpace(db.Text)!=""{v,err:=parse(db.Text,16);if err!=nil{dialog.ShowError(fmt.Errorf("DB 编号无效: %w",err),d.win);return};n:=uint16(v);f.DBNumber=&n}
+			if strings.TrimSpace(offset.Text)!=""{v,err:=parse(offset.Text,32);if err!=nil{dialog.ShowError(fmt.Errorf("字节偏移无效: %w",err),d.win);return};n:=uint32(v);f.ByteOffset=&n}
+			if strings.TrimSpace(ref.Text)!=""{v,err:=parse(ref.Text,16);if err!=nil{dialog.ShowError(fmt.Errorf("PDU 引用无效: %w",err),d.win);return};n:=uint16(v);f.PDUReference=&n}
+			d.run(func(ctx context.Context)error{
+				rows,err:=d.controller.HistoryS7Packets(ctx,file,f);if err!=nil{return err}
+				var out strings.Builder
+				for _,m:=range rows{
+					pdu:="—";if m.PDUReference.Valid{pdu=strconv.FormatInt(m.PDUReference.Int64,10)}
+					fmt.Fprintf(&out,"#%d · %s · %s · %s · PDU %s\n",m.PacketID,m.Direction,m.Operation,m.Status,pdu)
+				}
+				if len(rows)==0{out.WriteString("没有匹配报文。")}
+				fyne.Do(func(){
+					if ctx.Err()!=nil||paths[files.Selected]!=file||sessions.SelectedIndex()!=index{return}
+					label:=widget.NewLabel(out.String());label.Selectable=true
+					view:=container.NewVScroll(label);view.SetMinSize(fyne.NewSize(520,300))
+					dialog.ShowCustom(fmt.Sprintf("S7 查询 · %d 条（最多 500 条）",len(rows)),"关闭",view,d.win)
+				})
+				return nil
+			})
+		},d.win)
+	})
+	protocolSearch.Disable()
 	sessions.OnChanged = func(name string) {
 		clearPackets();index := sessions.SelectedIndex();if name == "" || index < 0 || index >= len(archived) {return}
-		file, s := paths[files.Selected], archived[index];showEvents.Enable();exportSession.Enable();historyTrend.Enable()
+		file, s := paths[files.Selected], archived[index];showEvents.Enable();exportSession.Enable();historyTrend.Enable();if strings.HasPrefix(filepath.Base(file),"s7-v1600-"){protocolSearch.Enable()}
 		load("正在读取报文…", func() (func(), error) {
 			result, err := d.controller.HistoryPackets(file, s.ID, historyPacketLimit)
 			return func() {packets = result;list.Refresh();status.SetText(fmt.Sprintf("显示 %d / %d 条归档报文（最近 %d 条）· 会话异常报文 %d",len(result), max(s.Packets, len(result)), historyPacketLimit, s.Errors))}, err
@@ -105,7 +144,7 @@ func (d *Desktop) historyPanel() fyne.CanvasObject {
 		})
 	})
 	top := container.NewBorder(nil, nil, refresh, copyDetail, files)
-	top=container.NewVBox(top,container.NewBorder(nil,nil,nil,container.NewHBox(showEvents,exportSession,historyTrend,exportAI),sessions),status)
+	top=container.NewVBox(top,container.NewBorder(nil,nil,nil,container.NewHBox(showEvents,exportSession,historyTrend,exportAI,protocolSearch),sessions),status)
 	split := container.NewHSplit(list, container.NewScroll(detail));split.Offset = .42
 	return container.NewBorder(top, nil, nil, nil, split)
 }
