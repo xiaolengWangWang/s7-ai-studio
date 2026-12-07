@@ -1,5 +1,9 @@
 # S7 AI Studio
 
+## v1.6.2
+
+CI 工具链维护版本：GitHub Actions Node.js 24 依赖升级，无新增功能。详见 [发布说明](docs/releases/v1.6.2.md)。
+
 为西门子 PLC 提供经典 S7 TCP 通讯、诊断和报文记录工具。当前产品版本为 `v1.6.0`，采用 SQLite 统一数据库规范 `v1.6.0`。
 
 当前入口为 `s7-ai`、`s7-cli` 和 `s7-sim`。Web、AI 工具集、OPC UA、PPI、S5 和其他平台安装包属于后续阶段；选择型号档案不代表实机认证。
