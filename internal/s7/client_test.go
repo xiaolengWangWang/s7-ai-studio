@@ -62,6 +62,9 @@ func testPeer(t *testing.T, mode string, size int) (string, *peerTrace) {
 			switch params[0] {
 			case 0xf0:
 				response = peerResponse(reference, []byte{0xf0, 0, 0, 1, 0, 1, byte(size >> 8), byte(size)}, nil)
+				if mode == "setup-nonzero-reserved" {
+					response[13] = 1
+				}
 				if mode == "bad-setup-ref" {
 					response[5]++
 				}
@@ -196,6 +199,14 @@ func TestHandshakeNegotiatesSmallerPDU(t *testing.T) {
 	cap := c.Capabilities()
 	if cap.PDULength != 128 || cap.Family != "" || cap.Verified {
 		t.Fatalf("%+v", cap)
+	}
+}
+
+func TestHandshakeAcceptsNonZeroSetupReservedByte(t *testing.T) {
+	target, _ := testPeer(t, "setup-nonzero-reserved", 240)
+	c := dialTest(t, target, time.Second)
+	if got := c.Capabilities().PDULength; got != 240 {
+		t.Fatalf("PDULength = %d, want 240", got)
 	}
 }
 

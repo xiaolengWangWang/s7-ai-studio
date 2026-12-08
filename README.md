@@ -1,5 +1,9 @@
 # S7 AI Studio
 
+## v1.6.3
+
+S7-200 兼容性与连接体验优化：兼容 S7-200/网关 Setup 响应非零保留字节、新增 Telegraf 1.33.0 方式读取（按类型 `wordLen`）及高级连接系列默认值。详见 [发布说明](docs/releases/v1.6.3.md)。
+
 ## v1.6.2
 
 CI 工具链维护版本：GitHub Actions Node.js 24 依赖升级，无新增功能。详见 [发布说明](docs/releases/v1.6.2.md)。

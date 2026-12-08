@@ -69,6 +69,7 @@ type Desktop struct {
 	heading, status, lastError, recordStatus, writeStatus, emptyHint, packetCount                            *widget.Label
 	activity                                                                                                 *widget.Activity
 	family                                                                                                   *widget.Select
+	readMode                                                                                                 *widget.Select
 	target, rack, slot, localTSAP, remoteTSAP, timeout, vdb, voffset, addresses, count, interval, writeValue *widget.Entry
 	kind                                                                                                     *widget.Select
 	connectBtn, disconnectBtn, demoBtn, stopDemoBtn, readBtn, pollBtn, stopPollBtn, writeBtn                 *widget.Button

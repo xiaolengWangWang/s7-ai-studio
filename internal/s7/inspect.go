@@ -96,7 +96,10 @@ func InspectFrame(raw []byte) []FrameField {
 			off:=start+2+12*i
 			if raw[off]!=0x12||raw[off+1]!=10||raw[off+2]!=0x10{return fail(off,"非 S7ANY 地址项")}
 			add(off,3,fmt.Sprintf("请求项 %d · S7ANY",i+1),hx(raw[off:off+3]))
-			add(off+3,1,"请求传输类型",fmt.Sprintf("0x%02X",raw[off+3]))
+			wlName:=map[byte]string{0x01:"BIT",0x02:"BYTE",0x03:"CHAR",0x04:"WORD",0x05:"INT",0x06:"DWORD",0x07:"DINT",0x08:"REAL",0x0f:"DT"}[raw[off+3]]
+			wlVal:=fmt.Sprintf("0x%02X",raw[off+3])
+			if wlName!=""{wlVal+=" "+wlName}
+			add(off+3,1,"请求传输类型",wlVal)
 			add(off+4,2,"元素数",fmt.Sprint(u16(off+4)))
 			add(off+6,2,"DB 编号",fmt.Sprint(u16(off+6)))
 			area:=map[byte]string{0x81:"I",0x82:"Q",0x83:"M",0x84:"DB"}[raw[off+8]]
@@ -133,10 +136,10 @@ func InspectFrame(raw []byte) []FrameField {
 			if transport!=0||n!=0{return fail(off-4,"拒绝项包含异常长度")}
 		case transport==3:
 			size=(n+7)/8
-		case transport>=4&&transport<=7:
+		case transport==4||transport==5:
 			if n%8!=0{return fail(off-2,"数据长度未按字节对齐")}
 			size=n/8
-		case transport==9:
+		case transport==6||transport==7||transport==9:
 			size=n
 		default:return fail(off-3,"不支持的数据传输类型")
 		}

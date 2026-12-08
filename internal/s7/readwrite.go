@@ -101,7 +101,7 @@ func (c *Client) Read(ctx context.Context, addresses []device.Address) ([]device
 			batch[i] = parts[start+i].address
 		}
 		ref := c.nextRef()
-		req, e := encodeRead(ref, batch)
+		req, e := encodeReadWithMode(ref, batch, c.opts.ReadMode)
 		if e != nil {
 			return results, e
 		}

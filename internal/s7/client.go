@@ -12,12 +12,20 @@ import (
 	"time"
 )
 
+type ReadMode string
+
+const (
+	ReadModeByte     ReadMode = ""
+	ReadModeTelegraf ReadMode = "telegraf"
+)
+
 type Options struct {
 	LocalTSAP, RemoteTSAP uint16
 	Timeout               time.Duration
 	ReadRetries           int
 	SmallPDUReadItemLimit int // Optional item cap when the negotiated PDU is at most 240 bytes.
 	RequestedPDU          uint16
+	ReadMode              ReadMode
 	Observer              device.Observer
 }
 
@@ -91,7 +99,7 @@ func Dial(ctx context.Context, target string, opts Options) (*Client, error) {
 		return nil, e
 	}
 	p, e := c.response(raw, reference)
-	if e != nil || p.kind != 3 || len(p.params) != 8 || p.params[0] != 0xf0 || p.params[1] != 0 || len(p.data) != 0 {
+	if e != nil || p.kind != 3 || len(p.params) != 8 || p.params[0] != 0xf0 || len(p.data) != 0 {
 		c.Close()
 		if e == nil {
 			e = fmt.Errorf("invalid S7 setup response")

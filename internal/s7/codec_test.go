@@ -96,6 +96,42 @@ func TestPDUReferenceAndLengthValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestTelegrafReadModeWordLenAndDecode(t *testing.T) {
+	cases := []struct {
+		addr, kind string
+		wantWL     byte
+		wantCount  uint16
+	}{
+		{"DB1.R524", "REAL", 0x08, 1},
+		{"DB1.DI524", "DINT", 0x07, 1},
+		{"DB1.DW524", "DWORD", 0x06, 1},
+		{"DB1.I10", "INT", 0x05, 1},
+		{"DB1.W10", "WORD", 0x04, 1},
+		{"DB1.B10", "BYTE", 0x02, 1},
+		{"MK0.X0.0", "BOOL", 0x01, 1},
+	}
+	for _, tc := range cases {
+		a, err := device.ParseAddress(tc.addr, device.DataType(tc.kind), 1)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.addr, err)
+		}
+		item, err := encodeItemWithMode(a, ReadModeTelegraf)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.addr, err)
+		}
+		gotCount := uint16(item[4])<<8 | uint16(item[5])
+		if item[3] != tc.wantWL || gotCount != tc.wantCount {
+			t.Fatalf("%s: got wordLen=0x%02x count=%d, want 0x%02x/%d", tc.addr, item[3], gotCount, tc.wantWL, tc.wantCount)
+		}
+	}
+	// REAL transport (0x07) carries byte length (4) in S7comm responses.
+	realAddr, _ := device.ParseAddress("DB1.R524", "REAL", 1)
+	res, err := decodeRead(fromHex("3203000000020002000800000401ff0700043fbbe7ae"), []device.Address{realAddr})
+	if err != nil || len(res) != 1 || res[0].Quality != "GOOD" || res[0].Value.Real < 1.46 || res[0].Value.Real > 1.47 {
+		t.Fatalf("REAL transport decode failed: %+v, %v", res, err)
+	}
+}
 func FuzzDecodePDU(f *testing.F) {
 	f.Add(fromHex("320300000001000800000000f0000001000101e0"))
 	f.Fuzz(func(t *testing.T, b []byte) {

@@ -62,6 +62,35 @@ func encodeSetup(reference uint16, size uint16) ([]byte, error) {
 	return job(reference, p, nil), nil
 }
 func encodeItem(a device.Address) ([]byte, error) {
+	return encodeItemWithMode(a, ReadModeByte)
+}
+
+func telegrafWordLen(a device.Address) (byte, int) {
+	switch a.Type {
+	case "BOOL":
+		return 0x01, 1
+	case "BYTE", "SINT", "USINT", "RAW":
+		return 0x02, a.ByteLength()
+	case "CHAR":
+		return 0x03, a.Count
+	case "STRING":
+		return 0x03, a.ByteLength()
+	case "WORD", "UINT":
+		return 0x04, a.Count
+	case "INT":
+		return 0x05, a.Count
+	case "DWORD", "UDINT":
+		return 0x06, a.Count
+	case "DINT":
+		return 0x07, a.Count
+	case "REAL":
+		return 0x08, a.Count
+	default:
+		return 0x02, a.ByteLength()
+	}
+}
+
+func encodeItemWithMode(a device.Address, mode ReadMode) ([]byte, error) {
 	if e := a.Validate(); e != nil {
 		return nil, e
 	}
@@ -70,7 +99,9 @@ func encodeItem(a device.Address) ([]byte, error) {
 	}
 	b := []byte{0x12, 0x0a, 0x10, 2, 0, 0, 0, 0, 0, 0, 0, 0}
 	n := a.ByteLength()
-	if a.Type == "BOOL" {
+	if mode == ReadModeTelegraf {
+		b[3], n = telegrafWordLen(a)
+	} else if a.Type == "BOOL" {
 		b[3] = 1
 		n = 1
 	}
@@ -91,12 +122,15 @@ func encodeItem(a device.Address) ([]byte, error) {
 	return b, nil
 }
 func encodeRead(reference uint16, addresses []device.Address) ([]byte, error) {
+	return encodeReadWithMode(reference, addresses, ReadModeByte)
+}
+func encodeReadWithMode(reference uint16, addresses []device.Address, mode ReadMode) ([]byte, error) {
 	if len(addresses) < 1 || len(addresses) > 20 {
 		return nil, fmt.Errorf("read requires 1..20 items")
 	}
 	p := []byte{4, byte(len(addresses))}
 	for _, a := range addresses {
-		b, e := encodeItem(a)
+		b, e := encodeItemWithMode(a, mode)
 		if e != nil {
 			return nil, e
 		}
@@ -165,12 +199,12 @@ func decodeRead(b []byte, addresses []device.Address) ([]device.ReadResult, erro
 				return nil, fmt.Errorf("%s（当前类型 %s）：收到位响应，位数 %d；请核对 BOOL 类型、位地址和数量", readAddressText(a), a.Type, n)
 			}
 			bytes = 1
-		case 4, 5, 6, 7:
+		case 4, 5:
 			if n%8 != 0 {
 				return nil, fmt.Errorf("unaligned byte transport")
 			}
 			bytes = n / 8
-		case 9:
+		case 6, 7, 9:
 			bytes = n
 		default:
 			return nil, fmt.Errorf("unsupported response transport %02x", transport)

@@ -33,6 +33,49 @@ func submit(e *widget.Entry, b *widget.Button) {
 		}
 	}
 }
+const (
+	readModeLabelByte     = "兼容模式（BYTE，推荐）"
+	readModeLabelTelegraf = "Telegraf 方式（按类型 wordLen）"
+)
+
+type advancedDefaultValues struct {
+	localTSAP, remoteTSAP, timeout, vdb, voffset string
+}
+
+func advancedDefaults(family string) advancedDefaultValues {
+	p, _ := profile.Lookup(family)
+	def := advancedDefaultValues{localTSAP: "0x0100", timeout: "2000", vdb: "0", voffset: "0"}
+	switch {
+	case p.DirectTSAP != nil:
+		def.localTSAP = fmt.Sprintf("0x%04X", p.DirectTSAP.Local)
+		def.remoteTSAP = fmt.Sprintf("0x%04X", p.DirectTSAP.Remote)
+		def.vdb = "1"
+	case family == "s7-200" || family == "s7-200-cn":
+		def.remoteTSAP = "10.02"
+		def.vdb = "1"
+	case family == "s7-200-smart-g2" || family == "logo":
+		def.remoteTSAP = "0x0200"
+		def.vdb = "1"
+	case p.NeedsTSAP:
+		def.remoteTSAP = "0x0102"
+	}
+	return def
+}
+
+func readModeLabel(mode string) string {
+	if strings.EqualFold(strings.TrimSpace(mode), "telegraf") {
+		return readModeLabelTelegraf
+	}
+	return readModeLabelByte
+}
+
+func readModeValue(label string) string {
+	if label == readModeLabelTelegraf {
+		return "telegraf"
+	}
+	return ""
+}
+
 func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.family = widget.NewSelect([]string{"s7-300", "s7-1200", "s7-1200-g2", "s7-1500", "s7-200", "s7-200-cn", "s7-200-smart", "s7-200-smart-g2", "s7-400", "et-200sp", "et-200pro", "et-200s", "et-200x", "software-controller", "open-controller", "drive-controller", "winac", "siplus", "logo", "generic-s7-tcp"}, nil)
 	d.family.SetSelected("s7-300")
@@ -78,41 +121,79 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	line := container.NewBorder(nil, nil, container.NewHBox(widget.NewLabel("PLC 系列"), d.family), actions, d.target)
 	d.rack = entry("-1", "自动 -1")
 	d.slot = entry("-1", "自动 -1")
-	d.localTSAP = entry("", "默认 0x0100")
-	d.remoteTSAP = entry("", "按现场配置")
-	d.timeout = entry("2000", "毫秒")
-	d.vdb = entry("0", "0 = 未映射")
-	d.voffset = entry("0", "字节偏移")
-	form := widget.NewForm(widget.NewFormItem("Local / Remote TSAP", container.NewGridWithColumns(2, d.localTSAP, d.remoteTSAP)), widget.NewFormItem("超时（ms）", d.timeout), widget.NewFormItem("V 映射 DB / 偏移", container.NewGridWithColumns(2, d.vdb, d.voffset)))
+	initDef := advancedDefaults(d.family.Selected)
+	d.localTSAP = entry(initDef.localTSAP, "默认 0x0100")
+	d.remoteTSAP = entry(initDef.remoteTSAP, "留空按 Rack/Slot 自动计算")
+	d.timeout = entry(initDef.timeout, "毫秒")
+	d.vdb = entry(initDef.vdb, "0 = 未映射")
+	d.voffset = entry(initDef.voffset, "字节偏移")
+	d.readMode = widget.NewSelect([]string{readModeLabelByte, readModeLabelTelegraf}, nil)
+	d.readMode.SetSelected(readModeLabelByte)
+	lastDef := initDef
+	applyDefaults := func(family string, force bool) {
+		def := advancedDefaults(family)
+		setIfDefault := func(e *widget.Entry, prev, next string) {
+			cur := strings.TrimSpace(e.Text)
+			if force || cur == "" || cur == prev {
+				e.SetText(next)
+			}
+		}
+		setIfDefault(d.localTSAP, lastDef.localTSAP, def.localTSAP)
+		setIfDefault(d.remoteTSAP, lastDef.remoteTSAP, def.remoteTSAP)
+		setIfDefault(d.vdb, lastDef.vdb, def.vdb)
+		setIfDefault(d.voffset, lastDef.voffset, def.voffset)
+		if force || strings.TrimSpace(d.timeout.Text) == "" {
+			d.timeout.SetText(def.timeout)
+		}
+		if force {
+			d.readMode.SetSelected(readModeLabelByte)
+		}
+		lastDef = def
+	}
+	form := widget.NewForm(
+		widget.NewFormItem("Local / Remote TSAP", container.NewGridWithColumns(2, d.localTSAP, d.remoteTSAP)),
+		widget.NewFormItem("超时（ms）", d.timeout),
+		widget.NewFormItem("V 映射 DB / 偏移", container.NewGridWithColumns(2, d.vdb, d.voffset)),
+		widget.NewFormItem("读取方式", d.readMode),
+	)
+	resetDefaultsBtn := widget.NewButton("恢复当前系列默认值", func() {
+		applyDefaults(d.family.Selected, true)
+	})
 	tsapHint := widget.NewLabel("")
 	tsapHint.Wrapping = fyne.TextWrapWord
 	tsapHint.Hide()
-	advancedContent := container.NewVScroll(container.NewVBox(tsapHint, form,
-		widget.NewLabel("参数用于下一次连接，不会自动重连或写入 PLC。")))
+	advancedContent := container.NewVScroll(container.NewVBox(tsapHint, form, resetDefaultsBtn,
+		widget.NewLabel("参数用于下一次连接，不会自动重连或写入 PLC。Telegraf 方式按数据类型发送对应 wordLen（如 REAL=0x08、DINT=0x07、DWORD=0x06），用于复现/排查 Telegraf 兼容性。")))
 	d.showAdvanced = func() {
 		popup := dialog.NewCustom("高级连接配置", "完成", advancedContent, d.win)
-		popup.Resize(settingsDialogSize(d.win.Canvas().Size(), 640, 420))
+		popup.Resize(settingsDialogSize(d.win.Canvas().Size(), 660, 480))
 		popup.Show()
 	}
 	d.family.OnChanged = func(family string) {
 		p, _ := profile.Lookup(family)
+		applyDefaults(family, false)
 		d.localTSAP.SetPlaceHolder("默认 0x0100")
-		d.remoteTSAP.SetPlaceHolder("按现场配置")
+		if p.DirectTSAP == nil && !p.NeedsTSAP {
+			d.remoteTSAP.SetPlaceHolder(fmt.Sprintf("留空自动 0x%04X", uint16(0x100|p.Rack<<5|p.Slot)))
+		} else {
+			d.remoteTSAP.SetPlaceHolder("按现场配置")
+		}
 		d.vdb.SetPlaceHolder("0 = 未映射")
 		visible(tsapHint, p.NeedsTSAP || p.DirectTSAP != nil)
 		switch {
 		case p.DirectTSAP != nil:
 			d.localTSAP.SetPlaceHolder(fmt.Sprintf("默认 0x%04X", p.DirectTSAP.Local))
 			d.remoteTSAP.SetPlaceHolder(fmt.Sprintf("默认 0x%04X", p.DirectTSAP.Remote))
-			d.vdb.SetPlaceHolder("留 0 时按直连配置")
-			tsapHint.SetText(fmt.Sprintf("SMART 直连默认 TSAP 0x%04X → 0x%04X，V 区映射到 DB1（同字节偏移）。网关或自定义 TSAP 下请填写实际 V 映射。", p.DirectTSAP.Local, p.DirectTSAP.Remote))
+			d.vdb.SetPlaceHolder("默认 1（DB1）")
+			tsapHint.SetText(fmt.Sprintf("SMART 直连默认 TSAP 0x%04X → 0x%04X，V 区默认映射到 DB1（偏移 0）。网关或自定义 TSAP 下请按现场修改。", p.DirectTSAP.Local, p.DirectTSAP.Remote))
 		case p.NeedsTSAP:
-			tsapHint.SetText("右侧 Remote TSAP 必填。使用 PLC、模块或网关配置的实际值，支持 10.02 或 0x1002。")
+			tsapHint.SetText("已预填常用默认 TSAP（支持 10.02 或 0x1002），请按现场 PLC/模块/网关实际配置调整。")
 			if family == "s7-200" || family == "s7-200-cn" {
 				tsapHint.SetText(tsapHint.Text + " 如果现场是 S7-200 SMART，请选择 s7-200-smart。")
 			}
 		}
 	}
+	d.family.OnChanged(d.family.Selected)
 	d.configCheckBtn = widget.NewButton("检查配置", func() {
 		cfg, ok := readConfig()
 		if !ok {
@@ -123,7 +204,7 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 			dialog.ShowError(err, d.win)
 			return
 		}
-		text := fmt.Sprintf("目标 %s · %s\nLocal TSAP 0x%04X → Remote TSAP 0x%04X", cfg.Target, cfg.Family, info.LocalTSAP, info.RemoteTSAP)
+		text := fmt.Sprintf("目标 %s · %s\nLocal TSAP 0x%04X → Remote TSAP 0x%04X\n读取方式：%s", cfg.Target, cfg.Family, info.LocalTSAP, info.RemoteTSAP, readModeLabel(cfg.ReadMode))
 		if info.RackSlotKnown {
 			text += fmt.Sprintf("\n路由机架 %d / 槽 %d", info.Rack, info.Slot)
 		}
@@ -222,7 +303,7 @@ func (d *Desktop) inputs() map[string]*widget.Entry {
 	return map[string]*widget.Entry{"target": d.target, "rack": d.rack, "slot": d.slot, "localTSAP": d.localTSAP, "remoteTSAP": d.remoteTSAP, "timeout": d.timeout, "vdb": d.vdb, "voffset": d.voffset, "addresses": d.addresses, "count": d.count, "interval": d.interval}
 }
 func (d *Desktop) inputValues() map[string]string {
-	values := map[string]string{"family": d.family.Selected, "kind": d.kind.Selected}
+	values := map[string]string{"family": d.family.Selected, "kind": d.kind.Selected, "readMode": readModeValue(d.readMode.Selected)}
 	for k, e := range d.inputs() {
 		values[k] = strings.TrimSpace(e.Text)
 	}
@@ -241,11 +322,12 @@ func (d *Desktop) saveInputs(values map[string]string) {
 }
 func (d *Desktop) loadInputs() {
 	p := d.app.Preferences()
+	d.family.SetSelected(p.StringWithFallback("input.family", d.family.Selected))
 	for k, e := range d.inputs() {
 		e.SetText(p.StringWithFallback("input."+k, e.Text))
 	}
-	d.family.SetSelected(p.StringWithFallback("input.family", d.family.Selected))
 	d.kind.SetSelected(p.StringWithFallback("input.kind", d.kind.Selected))
+	d.readMode.SetSelected(readModeLabel(p.StringWithFallback("input.readMode", readModeValue(d.readMode.Selected))))
 }
 func number(e *widget.Entry, name string) (int, error) {
 	n, err := strconv.Atoi(strings.TrimSpace(e.Text))
@@ -283,6 +365,7 @@ func (d *Desktop) config() (service.Config, error) {
 		return cfg, fmt.Errorf("V 偏移须为 0..2097151")
 	}
 	cfg.VOffset = uint32(n)
+	cfg.ReadMode = readModeValue(d.readMode.Selected)
 	return cfg, nil
 }
 

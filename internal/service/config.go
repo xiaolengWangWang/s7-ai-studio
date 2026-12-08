@@ -19,6 +19,7 @@ type Config struct {
 	Timeout               time.Duration
 	VDB                   int
 	VOffset               uint32
+	ReadMode              string
 }
 type Point struct {
 	Address string
@@ -94,6 +95,14 @@ func (cfg Config) validate() (profile.Profile, s7.Options, error) {
 	o.Timeout = cfg.Timeout
 	o.ReadRetries = 0
 	o.SmallPDUReadItemLimit = p.SmallPDUReadItemLimit
+	switch strings.ToLower(strings.TrimSpace(cfg.ReadMode)) {
+	case "", "byte":
+		o.ReadMode = s7.ReadModeByte
+	case "telegraf":
+		o.ReadMode = s7.ReadModeTelegraf
+	default:
+		return p, o, fmt.Errorf("不支持的读取方式：%q", cfg.ReadMode)
+	}
 	if cfg.VDB < 0 || cfg.VDB > 65535 || cfg.VOffset > 1<<21-1 || (cfg.VDB == 0 && cfg.VOffset != 0) {
 		return p, o, fmt.Errorf("V 映射须提供有效 DB 与偏移")
 	}

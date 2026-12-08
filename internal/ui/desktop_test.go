@@ -224,3 +224,26 @@ func TestDesktopFitsHighDPIWorkArea(t *testing.T) {
 		}
 	}
 }
+
+func TestAdvancedDefaultsAndTelegrafReadMode(t *testing.T) {
+	d, _ := desktop(t, "")
+	if d.localTSAP.Text != "0x0100" || d.timeout.Text != "2000" {
+		t.Fatalf("initial defaults = local=%q timeout=%q", d.localTSAP.Text, d.timeout.Text)
+	}
+	d.family.SetSelected("s7-200")
+	if d.localTSAP.Text != "0x0100" || d.remoteTSAP.Text != "10.02" || d.vdb.Text != "1" || d.voffset.Text != "0" {
+		t.Fatalf("s7-200 defaults = local=%q remote=%q vdb=%q voffset=%q", d.localTSAP.Text, d.remoteTSAP.Text, d.vdb.Text, d.voffset.Text)
+	}
+	d.target.SetText("127.0.0.1:1102")
+	d.readMode.SetSelected(readModeLabelTelegraf)
+	cfg, err := d.config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ReadMode != "telegraf" || cfg.VDB != 1 || cfg.RemoteTSAP != "10.02" {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if _, err := cfg.CheckConnectionConfig(); err != nil {
+		t.Fatalf("CheckConnectionConfig: %v", err)
+	}
+}

@@ -71,6 +71,7 @@ func (d *Desktop) applyProfile(p savedConnection) error {
 	d.remoteTSAP.SetText(cfg.RemoteTSAP)
 	d.vdb.SetText(strconv.Itoa(cfg.VDB))
 	d.voffset.SetText(strconv.FormatUint(uint64(cfg.VOffset),10))
+	d.readMode.SetSelected(readModeLabel(cfg.ReadMode))
 	return nil
 }
 func (d *Desktop) showSaveProfile() {
