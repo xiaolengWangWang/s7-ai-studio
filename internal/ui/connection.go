@@ -162,8 +162,9 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	tsapHint := widget.NewLabel("")
 	tsapHint.Wrapping = fyne.TextWrapWord
 	tsapHint.Hide()
-	advancedContent := container.NewVScroll(container.NewVBox(tsapHint, form, resetDefaultsBtn,
-		widget.NewLabel("参数用于下一次连接，不会自动重连或写入 PLC。Telegraf 方式按数据类型发送对应 wordLen（如 REAL=0x08、DINT=0x07、DWORD=0x06），用于复现/排查 Telegraf 兼容性。")))
+	advancedHelp := widget.NewLabel("参数用于下一次连接，不会自动重连或写入 PLC。Telegraf 方式按数据类型发送对应 wordLen（如 REAL=0x08、DINT=0x07、DWORD=0x06），用于复现/排查 Telegraf 兼容性。")
+	advancedHelp.Wrapping = fyne.TextWrapWord
+	advancedContent := container.NewScroll(container.NewVBox(tsapHint, form, resetDefaultsBtn, advancedHelp))
 	d.showAdvanced = func() {
 		popup := dialog.NewCustom("高级连接配置", "完成", advancedContent, d.win)
 		popup.Resize(settingsDialogSize(d.win.Canvas().Size(), 660, 480))

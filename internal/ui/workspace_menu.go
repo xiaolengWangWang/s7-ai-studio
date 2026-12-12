@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 )
@@ -31,7 +32,7 @@ func newWorkspaceMenu(d *Desktop) *workspaceMenu {
 		return item
 	}
 	openPanel := func(title string, panel fyne.CanvasObject) {
-		popup := dialog.NewCustom(title, "关闭", panel, d.win)
+		popup := dialog.NewCustom(title, "关闭", container.NewScroll(panel), d.win)
 		popup.Resize(settingsDialogSize(d.win.Canvas().Size(), 1000, 650))
 		popup.Show()
 	}

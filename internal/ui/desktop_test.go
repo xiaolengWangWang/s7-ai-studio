@@ -247,3 +247,18 @@ func TestAdvancedDefaultsAndTelegrafReadMode(t *testing.T) {
 		t.Fatalf("CheckConnectionConfig: %v", err)
 	}
 }
+
+func TestSmallScaledWorkspace(t *testing.T) {
+	d, _ := desktop(t, "")
+	for _, scale := range []float32{1, 1.25, 1.5} {
+		size := platform.FitSize(fyne.NewSize(1180, 820), 800, 600, scale)
+		d.Window().Resize(size)
+		minimum := d.Window().Content().MinSize()
+		if minimum.Width > size.Width || minimum.Height > size.Height {
+			t.Fatalf("scale %v: workspace minimum %v exceeds %v", scale, minimum, size)
+		}
+		if d.readBtn.Hidden || d.writeBtn.Hidden {
+			t.Fatal("small windows must retain read and write controls")
+		}
+	}
+}

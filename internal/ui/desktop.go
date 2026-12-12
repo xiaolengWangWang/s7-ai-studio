@@ -140,7 +140,8 @@ func newDesktop(a fyne.App, c *service.Controller, version string, parent *Deskt
 		d.packetTab,
 		d.logTab)
 	d.menu = newWorkspaceMenu(d)
-	body := container.NewVScroll(container.NewBorder(top, nil, nil, nil, d.tabs))
+	// Preserve the minimum usable width of the PLC controls on scaled displays.
+	body := container.NewScroll(container.NewBorder(top, nil, nil, nil, d.tabs))
 	footer := container.NewBorder(widget.NewSeparator(), nil, nil, nil, d.recordStatus)
 	d.win.SetContent(container.NewPadded(container.NewBorder(nil, footer, nil, nil, body)))
 	d.win.SetMainMenu(d.menu.main)

@@ -374,7 +374,7 @@ func (d *Desktop) confirmWrite() {
 	if value == "" {
 		value = "（空字符串）"
 	}
-	d.confirmation = dialog.NewConfirm("确认 PLC 写入", fmt.Sprintf("目标：%s\n地址：%s\n实际地址：%s\n类型：%s × %d\n当前值：%s\n目标值：%s\n编码预览：%s\n\n确认后先读取原值，再写入并于 0 / 200 / 1000 ms 读回。分段写入非原子操作，UNKNOWN 不会自动重试。", s.Target, p.Address, preview.Address.String(), p.Type, p.Count, d.controlCurrentValue(preview.Address), value, controlHex(preview.Bytes)), func(ok bool) {
+	d.confirmation = newWriteConfirmation(fmt.Sprintf("目标：%s\n地址：%s\n实际地址：%s\n类型：%s × %d\n当前值：%s\n目标值：%s\n编码预览：%s\n\n确认后先读取原值，再写入并于 0 / 200 / 1000 ms 读回。分段写入非原子操作，UNKNOWN 不会自动重试。", s.Target, p.Address, preview.Address.String(), p.Type, p.Count, d.controlCurrentValue(preview.Address), value, controlHex(preview.Bytes)), func(ok bool) {
 		if !ok {
 			return
 		}
@@ -385,7 +385,5 @@ func (d *Desktop) confirmWrite() {
 		}
 		d.run(func(ctx context.Context) error { return d.controller.VerifyWrite(ctx, req, true) })
 	}, d.win)
-	d.confirmation.SetConfirmText("确认写入")
-	d.confirmation.SetDismissText("取消")
 	d.confirmation.Show()
 }
