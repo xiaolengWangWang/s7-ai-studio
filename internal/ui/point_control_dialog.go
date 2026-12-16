@@ -167,9 +167,9 @@ func (d *Desktop) showPointControlDialog() {
 		pc.allow,
 		pc.reason,
 		pc.status,
-		footer,
 	)
-	pc.dialog = dialog.NewCustomWithoutButtons("点位控制", content, d.win)
+	panel := container.NewBorder(nil, footer, nil, nil, container.NewScroll(content))
+	pc.dialog = dialog.NewCustomWithoutButtons("点位控制", panel, d.win)
 	pc.dialog.Resize(settingsDialogSize(d.win.Canvas().Size(), 620, 520))
 	d.pointControlDialog = pc
 	d.refreshPointControlDialog()
@@ -280,7 +280,7 @@ func (d *Desktop) confirmPointWrite(pc *pointControlDialog) {
 		d.snapshot.Target, pc.pointName, pc.point.Address, preview.Address.String(),
 		pc.point.Type, pc.point.Count, currentValue, req.Value, controlHex(preview.Bytes),
 	)
-	pc.confirmation = dialog.NewConfirm("确认 PLC 写入", message, func(approved bool) {
+	pc.confirmation = newWriteConfirmation(message, func(approved bool) {
 		if !approved {
 			return
 		}
@@ -308,7 +308,17 @@ func (d *Desktop) confirmPointWrite(pc *pointControlDialog) {
 			}
 		})
 	}, d.win)
-	pc.confirmation.SetConfirmText("确认写入")
-	pc.confirmation.SetDismissText("取消")
 	pc.confirmation.Show()
+}
+
+// Keep the decision buttons outside the scrollable preview, including for long
+// PLC addresses and array values. The caller still revalidates the write.
+func newWriteConfirmation(message string, callback func(bool), parent fyne.Window) *dialog.ConfirmDialog {
+	preview := widget.NewLabel(message)
+	preview.Wrapping = fyne.TextWrapBreak
+	preview.Selectable = true
+	confirm := dialog.NewCustomConfirm("确认 PLC 写入", "确认写入", "取消",
+		container.NewVScroll(preview), callback, parent)
+	confirm.Resize(settingsDialogSize(parent.Canvas().Size(), 620, 470))
+	return confirm
 }
