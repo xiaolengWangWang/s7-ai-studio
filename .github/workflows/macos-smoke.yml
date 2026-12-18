@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 jobs:
-  demo:
+  verify:
     if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     strategy:
       fail-fast: false
@@ -22,17 +22,19 @@ jobs:
           - runner: macos-15-intel
             chip: Intel
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Verify downloaded package and run local simulator
+      - name: Check the downloaded app and its native executable
+        id: bundle
         env:
           GH_TOKEN: ${{ github.token }}
           CHIP: ${{ matrix.chip }}
         run: |
           set -euo pipefail
+          echo "revision=$(jq -er .sha .github/macos-release.json)" >> "$GITHUB_OUTPUT"
           tag=$(jq -er .tag .github/macos-release.json)
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$(jq -er .sha .github/macos-release.json)"
           base="S7AIStudio-${tag#v}-macOS"
@@ -42,11 +44,24 @@ jobs:
           app="$RUNNER_TEMP/app/S7 AI Studio.app"
           codesign --verify --deep --strict "$app"
           test "$(lipo -archs "$app/Contents/MacOS/s7-ai")" = "$(uname -m)"
-          mkdir demo
-          "$app/Contents/MacOS/s7-ai" -smoke-test "$PWD/demo"
-          test -s demo/native-gui.png
-      - uses: actions/upload-artifact@v6
+          "$app/Contents/MacOS/s7-ai" -help 2>&1 | grep 'smoke-test'
+      # Hosted Macs lack the accelerated OpenGL pixel format required by GLFW.
+      # Exercise the UI with the Fyne test driver against the exact tagged source.
+      - uses: actions/checkout@v5
         with:
-          name: demo-${{ matrix.chip }}
-          path: demo/native-gui.png
-          if-no-files-found: error
+          ref: ${{ steps.bundle.outputs.revision }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: source/go.mod
+          cache-dependency-path: source/go.sum
+      - name: Test the UI and simulator with software rendering
+        working-directory: source
+        run: go test -tags no_emoji -count=1 -timeout 6m ./cmd/s7-ai ./internal/ui ./internal/simulator
+      - name: Run native GUI demo on manual request
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir demo
+          "$RUNNER_TEMP/app/S7 AI Studio.app/Contents/MacOS/s7-ai" -smoke-test "$PWD/demo"
+          test -s demo/native-gui.png
