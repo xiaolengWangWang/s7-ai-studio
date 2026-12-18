@@ -1,0 +1,52 @@
+name: Verify macOS release applications
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/macos-smoke.yml]
+  workflow_run:
+    workflows: ["Add macOS packages to a published release"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  demo:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            chip: AppleSilicon
+          - runner: macos-15-intel
+            chip: Intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify downloaded package and run local simulator
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIP: ${{ matrix.chip }}
+        run: |
+          set -euo pipefail
+          tag=$(jq -er .tag .github/macos-release.json)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$(jq -er .sha .github/macos-release.json)"
+          base="S7AIStudio-${tag#v}-macOS"
+          gh release download "$tag" -p "$base-$CHIP.zip" -p "$base-SHA256SUMS.txt"
+          grep -F "  $base-$CHIP.zip" "$base-SHA256SUMS.txt" | shasum -a 256 -c -
+          ditto -x -k "$base-$CHIP.zip" "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/S7 AI Studio.app"
+          codesign --verify --deep --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/s7-ai")" = "$(uname -m)"
+          mkdir demo
+          "$app/Contents/MacOS/s7-ai" -smoke-test "$PWD/demo"
+          test -s demo/native-gui.png
+      - uses: actions/upload-artifact@v6
+        with:
+          name: demo-${{ matrix.chip }}
+          path: demo/native-gui.png
+          if-no-files-found: error
