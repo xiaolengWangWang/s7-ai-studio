@@ -182,3 +182,13 @@ go build -o bin/s7-sim.exe ./cmd/s7-sim
 更多结构、测试和阶段说明见 [开发说明](docs/development.md)、[总体设计](docs/superpowers/specs/2026-10-11-siemens-plc-design.md) 和 [阶段 A 计划](docs/superpowers/plans/2026-10-11-s7-core.md)。
 
 调试工作台进一步压缩：IP 默认补 102，结果表优先显示地址、类型、值及质量，按需打开详情；新增独立选点控制，保留原采集地址，BOOL 快捷填值不下发，目标切换和连接变化清除写入意图，仍使用原二次确认和读回机制。
+
+## 开源协议与署名说明
+
+本项目采用 [MIT License](LICENSE) 开源，版权归 **xiaolengWangWang** 所有。
+
+你可以自由使用、修改或分发本项目，但请务必：
+
+1. 保留 `LICENSE` 文件及原版权声明（`Copyright (c) 2026 xiaolengWangWang`）；
+2. 在衍生项目、二次开发或改名发布时，请在 README 或软件“关于”页面注明原项目出处：
+   `基于 [s7-ai-studio](https://github.com/xiaolengWangWang/s7-ai-studio) 修改`
