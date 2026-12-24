@@ -49,13 +49,13 @@ func installZip(pkg, dir string) (string, error) {
 
 	// Current release packages contain only these flat regular files. Apply
 	// the same policy on every host, including Windows path semantics.
-	allowed := map[string]bool{mainExe: true, "README.txt": true, "VERSION.txt": true}
+	allowed := map[string]bool{mainExe: true, "README.txt": true, "VERSION.txt": true, "LICENSE": true}
 	seen := make(map[string]bool)
 	var files []string
 	var root string
 	var total uint64
 	const maxUncompressed = 512 << 20
-	if len(z.File) > 4 {
+	if len(z.File) > 8 {
 		return "", errors.New("安装包文件数量超出限制")
 	}
 	for _, f := range z.File {
@@ -167,7 +167,7 @@ func extract(f *zip.File, dst string) error {
 func cleanupDir(dir string) error {
 	release,err:=acquireInstallLock(dir);if err!=nil{return err};defer release()
 	var errs error
-	for _, name := range []string{mainExe, "README.txt", "VERSION.txt"} {
+	for _, name := range []string{mainExe, "README.txt", "VERSION.txt", "LICENSE"} {
 		target := filepath.Join(dir, name)
 		backup := target + oldSuffix
 		if _, err := os.Lstat(backup); os.IsNotExist(err) {

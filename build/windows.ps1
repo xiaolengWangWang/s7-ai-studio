@@ -62,6 +62,8 @@ try {
  Invoke-Native {go run github.com/tc-hib/go-winres@v0.3.3 patch --no-backup --in assets/icon/windows/winres.json --product-version $Version --file-version "$Version.0" $exe}
  $readmeTemplate=if($Windows7){'platform/windows/README-gui-win7.template'}else{'platform/windows/README-gui.template'}
  $readme=Get-Content -LiteralPath $readmeTemplate -Encoding UTF8 -Raw
+ $license=Get-Content -LiteralPath (Join-Path $repoRoot 'LICENSE') -Encoding UTF8 -Raw
+ $readme=$readme + "`r`n---`r`n`r`n" + $license
  $readme=$readme.Replace('{{VERSION}}',$Version)
  if($readme.Contains('E-SafeNet') -or $readme.Contains([char]0) -or $readme.Contains('{{VERSION}}')) {throw 'Invalid package README'}
  Write-PackageText (Join-Path $stage 'README.txt') ($readme -replace '\r?\n',"`r`n") ([Text.UTF8Encoding]::new($true))
@@ -79,7 +81,7 @@ try {
   }
  } finally {$writer.Dispose();$zipStream.Dispose()}
  $archive=[IO.Compression.ZipFile]::OpenRead($zip)
- try {$readmeEntry=$archive.Entries | Where-Object {$_.FullName.Replace('\','/').EndsWith('/README.txt')};if(-not $readmeEntry){throw 'Archive README is missing'};$reader=[IO.StreamReader]::new($readmeEntry.Open(),[Text.Encoding]::UTF8);try{$packaged=$reader.ReadToEnd();if(-not $packaged.Contains($Version) -or -not $packaged.Contains('50 MB') -or $packaged.Contains('E-SafeNet') -or $packaged.Contains([string][char]0)){throw 'Archive README verification failed'}}finally{$reader.Dispose()}}finally{$archive.Dispose()}
+ try {$readmeEntry=$archive.Entries | Where-Object {$_.FullName.Replace('\','/').EndsWith('/README.txt')};if(-not $readmeEntry){throw 'Archive README is missing'};$reader=[IO.StreamReader]::new($readmeEntry.Open(),[Text.Encoding]::UTF8);try{$packaged=$reader.ReadToEnd();if(-not $packaged.Contains(($license -replace '\r?\n',"`r`n")) -or -not $packaged.Contains($Version) -or -not $packaged.Contains('50 MB') -or $packaged.Contains('E-SafeNet') -or $packaged.Contains([string][char]0)){throw 'Archive README verification failed'}}finally{$reader.Dispose()}}finally{$archive.Dispose()}
  $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
  Write-PackageText (Join-Path $guiRoot 'SHA256SUMS.txt') "$hash  $([IO.Path]::GetFileName($zip))`n" ([Text.UTF8Encoding]::new($false))
  $manifest=@{version=$Version;fileVersion="$Version.0";commit=(git rev-parse HEAD);dirty= -not [string]::IsNullOrWhiteSpace((git status --porcelain | Out-String));compiler=$gcc;zip=[IO.Path]::GetFileName($zip);sha256=$hash;exeSha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant();bytes=(Get-Item -LiteralPath $zip).Length}

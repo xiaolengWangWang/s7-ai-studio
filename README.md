@@ -1,8 +1,8 @@
 # S7 AI Studio
 
-## v1.6.5
+## v1.6.6
 
-发布前核对 Windows 标准包和兼容包，详见[发布说明](docs/releases/v1.6.5.md)。
+Windows 标准包和兼容包均附完整 MIT 许可证，新版更新器支持独立许可证文件，详见[发布说明](docs/releases/v1.6.6.md)。
 
 ## v1.6.4
 
