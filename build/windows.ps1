@@ -82,6 +82,13 @@ try {
  } finally {$writer.Dispose();$zipStream.Dispose()}
  $archive=[IO.Compression.ZipFile]::OpenRead($zip)
  try {$readmeEntry=$archive.Entries | Where-Object {$_.FullName.Replace('\','/').EndsWith('/README.txt')};if(-not $readmeEntry){throw 'Archive README is missing'};$reader=[IO.StreamReader]::new($readmeEntry.Open(),[Text.Encoding]::UTF8);try{$packaged=$reader.ReadToEnd();if(-not $packaged.Contains(($license -replace '\r?\n',"`r`n")) -or -not $packaged.Contains($Version) -or -not $packaged.Contains('50 MB') -or $packaged.Contains('E-SafeNet') -or $packaged.Contains([string][char]0)){throw 'Archive README verification failed'}}finally{$reader.Dispose()}}finally{$archive.Dispose()}
+ # Check the completed GUI package before writing its release checksums.
+ $previousZip=$env:S7_UPDATE_ZIP
+ try {
+  $env:S7_UPDATE_ZIP=$zip
+  go test -count=1 -run '^TestWindowsReleaseUpgrade$' ./internal/update
+  if($LASTEXITCODE -ne 0){throw 'Windows upgrade regression check failed'}
+ } finally { $env:S7_UPDATE_ZIP=$previousZip }
  $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
  Write-PackageText (Join-Path $guiRoot 'SHA256SUMS.txt') "$hash  $([IO.Path]::GetFileName($zip))`n" ([Text.UTF8Encoding]::new($false))
  $manifest=@{version=$Version;fileVersion="$Version.0";commit=(git rev-parse HEAD);dirty= -not [string]::IsNullOrWhiteSpace((git status --porcelain | Out-String));compiler=$gcc;zip=[IO.Path]::GetFileName($zip);sha256=$hash;exeSha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant();bytes=(Get-Item -LiteralPath $zip).Length}

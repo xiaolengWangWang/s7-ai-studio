@@ -1,5 +1,9 @@
 # S7 AI Studio
 
+## v1.6.7
+
+Windows 打包流程新增升级回归检查，详见[发布说明](docs/releases/v1.6.7.md)。
+
 ## v1.6.6
 
 Windows 标准包和兼容包均附完整 MIT 许可证，新版更新器支持独立许可证文件，详见[发布说明](docs/releases/v1.6.6.md)。
